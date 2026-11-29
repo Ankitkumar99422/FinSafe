@@ -1,7 +1,8 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
   LayoutDashboard,
@@ -34,6 +35,7 @@ import {
   ShoppingCart,
   Menu,
   X,
+  LogOut,
 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -270,6 +272,10 @@ function computeDemoFallbackAnalysis(
 // DASHBOARD
 
 export default function Dashboard() {
+  const router = useRouter();
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
   const [purchase, setPurchase] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeResult, setAnalyzeResult] = useState<AnalyzeResult | null>(null);
@@ -392,6 +398,25 @@ export default function Dashboard() {
       setIsLoaded(true);
     }
   }, []);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  function handleLogout() {
+    localStorage.removeItem("finsafe_token");
+    localStorage.removeItem("finsafe_user");
+    localStorage.removeItem("finsafe_onboarding");
+    localStorage.removeItem("finsafe_onboarding_completed");
+    setProfileMenuOpen(false);
+    router.push("/login");
+  }
 
   // USER DETAILS
 
@@ -900,14 +925,64 @@ export default function Dashboard() {
               <span className="notification-dot" />
             </button>
 
-            <div className="profile">
-              <div className="avatar">{initials}</div>
+            <div className="profile-menu-wrapper" ref={profileMenuRef}>
+              <button
+                type="button"
+                className="profile profile-trigger"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+              >
+                <div className="avatar">{initials}</div>
 
-              <span className="profile-name">
-                {userName}
-              </span>
+                <span className="profile-name">
+                  {userName}
+                </span>
 
-              <ChevronDown size={15} />
+                <ChevronDown size={15} />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="profile-dropdown" role="menu">
+                  <div className="profile-dropdown-header">
+                    <strong>{userName}</strong>
+                    <span>{user.email || "Demo Session"}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      openProfileModal();
+                    }}
+                  >
+                    <User size={15} />
+                    Update Profile
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      openGoalsModal();
+                    }}
+                  >
+                    <Target size={15} />
+                    Manage Goals
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item profile-dropdown-logout"
+                    role="menuitem"
+                    onClick={handleLogout}
+                  >
+                    <LogOut size={15} />
+                    Log Out
+                  </button>
+                </div>
+              )}
             </div>
 
           </div>
