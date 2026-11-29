@@ -877,6 +877,10 @@ a {
   z-index: 1;
 }
 
+.topbar {
+  z-index: 50;
+}
+
 /* Hero */
 
 .hero-section {
