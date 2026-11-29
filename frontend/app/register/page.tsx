@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -34,6 +34,11 @@ export default function RegisterPage() {
   const [agree, setAgree] = useState(false);
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+
+  // Pre-warm Render backend while user fills out the registration form
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/health`).catch(() => {});
+  }, []);
 
   async function handleRegister(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -113,7 +118,12 @@ export default function RegisterPage() {
       router.push("/onboarding");
     } catch (error: any) {
       console.error("Registration error:", error);
-      setMessage(error?.message || "Unable to register user in database. Please check your backend.");
+      const rawMsg = error?.message || "";
+      if (rawMsg === "Failed to fetch" || rawMsg.includes("NetworkError")) {
+        setMessage("Backend server is waking up (Render free tier takes ~30-60s). Please wait a few seconds and click Create Account again.");
+      } else {
+        setMessage(rawMsg || "Unable to register user in database. Please check your backend.");
+      }
     } finally {
       setIsLoading(false);
     }
