@@ -1,5 +1,7 @@
 package com.finsafe.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.finsafe.dto.PurchaseDtos.*;
 import com.finsafe.entity.*;
 import com.finsafe.repository.*;
@@ -27,6 +29,15 @@ public class PurchaseService {
     private String aiServiceUrl;
 
     private final RestTemplate restTemplate = new RestTemplate();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private String toJsonArray(List<String> items) {
+        try {
+            return objectMapper.writeValueAsString(items != null ? items : Collections.emptyList());
+        } catch (JsonProcessingException e) {
+            return "[]";
+        }
+    }
 
     public PurchaseService(AccountRepository accountRepository,
                            IncomeRepository incomeRepository,
@@ -160,8 +171,8 @@ public class PurchaseService {
                 .projectedBalanceTypical(projectedTypical)
                 .projectedBalanceBadCase(projectedBadCase)
                 .maxSafePurchase(maxSafePurchase)
-                .triggeredRules("[\"" + String.join("\", \"", triggeredRules) + "\"]")
-                .decisionReasons("[\"" + String.join("\", \"", reasons) + "\"]")
+                .triggeredRules(toJsonArray(triggeredRules))
+                .decisionReasons(toJsonArray(reasons))
                 .explanationText(explanation)
                 .build();
 

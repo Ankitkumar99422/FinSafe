@@ -1,6 +1,7 @@
 package com.finsafe.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnTransformer;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
@@ -45,9 +46,11 @@ public class Decision {
     @Column(name = "max_safe_purchase")
     private BigDecimal maxSafePurchase;
 
+    @ColumnTransformer(write = "?::jsonb")
     @Column(name = "triggered_rules", columnDefinition = "jsonb")
     private String triggeredRules;
 
+    @ColumnTransformer(write = "?::jsonb")
     @Column(name = "decision_reasons", columnDefinition = "jsonb")
     private String decisionReasons;
 
