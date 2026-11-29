@@ -67,6 +67,23 @@ type GoalItem = {
   image: string;
 };
 
+type AnalyzeResult = {
+  decisionId?: number;
+  item: string;
+  price: number;
+  finalRecommendation: string;
+  candidateRecommendation?: string;
+  validatorStatus: string;
+  balanceBeforePurchase?: number;
+  projectedBalanceTypical?: number;
+  projectedBalanceBadCase?: number;
+  maxSafePurchase?: number;
+  triggeredRules?: string[];
+  reasons?: string[];
+  explanation: string;
+  isLocalPreview?: boolean;
+};
+
 const navigation = [
   { name: "Dashboard", icon: LayoutDashboard, href: "#dashboard" },
   { name: "Analyze Purchase", icon: UsersRound, href: "#analyzer" },
@@ -77,10 +94,10 @@ const navigation = [
 ];
 
 const suggestions = [
-  { name: "Laptop", icon: Laptop },
-  { name: "Phone", icon: Smartphone },
-  { name: "Vacation", icon: Plane },
-  { name: "Bike", icon: Bike },
+  { name: "Laptop", sample: "Laptop worth 80,000", icon: Laptop },
+  { name: "Phone", sample: "Phone worth 25,000", icon: Smartphone },
+  { name: "Vacation", sample: "Vacation worth 40,000", icon: Plane },
+  { name: "Bike", sample: "Bike worth 1,20,000", icon: Bike },
 ];
 
 const goalImages: Record<string, string> = {
@@ -131,11 +148,122 @@ function getGoalImage(goal: string) {
   );
 }
 
+function parsePurchaseInput(raw: string): { item: string; price: number } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(/(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|lakhs?|lacs?)?\b/i);
+  if (!match) return null;
+
+  let price = parseFloat(match[1].replace(/,/g, ""));
+  if (Number.isNaN(price) || price <= 0) return null;
+
+  const unit = match[2]?.toLowerCase();
+  if (unit === "k") {
+    price *= 1000;
+  } else if (unit) {
+    price *= 100000;
+  }
+
+  const cleanedItem = trimmed
+    .replace(match[0], " ")
+    .replace(/\b(worth|for|of|costing|around|about|rs\.?|inr)\b/gi, " ")
+    .replace(/[₹]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return {
+    item: cleanedItem || "Planned Purchase",
+    price: Math.round(price),
+  };
+}
+
+function computeDemoFallbackAnalysis(
+  item: string,
+  price: number,
+  balance: number,
+  income: number,
+  expenses: number,
+  emi: number
+): AnalyzeResult {
+  const minSafetyBuffer = 10000;
+  const badCaseExpenses = expenses * 1.25;
+  const projectedTypical = balance + income - expenses - emi;
+  const projectedBadCase = balance + income - badCaseExpenses - emi;
+  const maxSafePurchase = Math.max(projectedBadCase - minSafetyBuffer, 0);
+
+  const hasCash = balance >= price;
+  const bufferPreserved = projectedBadCase - price >= minSafetyBuffer;
+  const sixMonthEmi = price / 6;
+
+  let candidate = "Not Recommended";
+  if (hasCash && bufferPreserved) {
+    candidate = "Buy Now";
+  } else if (income > 0 && (emi + sixMonthEmi) / income <= 0.4) {
+    candidate = "EMI";
+  } else if (projectedTypical - price >= minSafetyBuffer) {
+    candidate = "Wait";
+  }
+
+  let finalRec = candidate;
+  let validatorStatus = "PASS";
+  const triggeredRules: string[] = [];
+  const reasons: string[] = [];
+
+  if (candidate === "Buy Now" && !hasCash) {
+    finalRec = "Wait";
+    validatorStatus = "MODIFY";
+    triggeredRules.push("V5_CASH_ON_HAND");
+    reasons.push(`Current balance (${formatCurrency(balance)}) is insufficient for upfront purchase.`);
+  } else if (candidate === "Buy Now" && !bufferPreserved) {
+    finalRec = "Wait";
+    validatorStatus = "MODIFY";
+    triggeredRules.push("V4_SAFETY_BUFFER");
+    reasons.push("Post-purchase balance in an adverse month falls below ₹10,000 minimum safety buffer.");
+  }
+
+  if (finalRec === "EMI" && income > 0 && (emi + sixMonthEmi) / income > 0.45) {
+    finalRec = "Wait";
+    validatorStatus = "MODIFY";
+    triggeredRules.push("V7_EXISTING_OBLIGATIONS");
+    reasons.push("New EMI will cause total debt obligations to exceed 45% of monthly income.");
+  }
+
+  let explanation = "";
+  if (finalRec === "Buy Now") {
+    explanation = `Recommendation: BUY NOW. After paying ${formatCurrency(price)}, your projected bad-case balance remains ${formatCurrency(projectedBadCase - price)}, above your ₹10,000 safety buffer.`;
+  } else if (finalRec === "EMI") {
+    explanation = `Recommendation: EMI. Upfront payment stresses liquidity, but a 6-month EMI of ~${formatCurrency(sixMonthEmi)} fits safely within your monthly income.`;
+  } else if (finalRec === "Wait") {
+    explanation = `Recommendation: WAIT. ${reasons.length ? reasons.join(" ") : "Saving a bit more before purchasing protects your buffer."}`;
+  } else {
+    explanation = "Recommendation: NOT RECOMMENDED. This purchase exceeds your safe financial capacity and risks a monthly deficit.";
+  }
+
+  return {
+    item,
+    price,
+    finalRecommendation: finalRec,
+    candidateRecommendation: candidate,
+    validatorStatus,
+    balanceBeforePurchase: balance,
+    projectedBalanceTypical: projectedTypical,
+    projectedBalanceBadCase: projectedBadCase,
+    maxSafePurchase,
+    triggeredRules,
+    reasons,
+    explanation,
+    isLocalPreview: true,
+  };
+}
+
 // DASHBOARD
 
 export default function Dashboard() {
   const [purchase, setPurchase] = useState("");
-  const [showMessage, setShowMessage] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analyzeResult, setAnalyzeResult] = useState<AnalyzeResult | null>(null);
+  const [analyzeError, setAnalyzeError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showBalance, setShowBalance] = useState(true);
 
@@ -241,12 +369,67 @@ export default function Dashboard() {
 
   // PURCHASE ANALYZER
 
-  function handleAnalyze(e: FormEvent<HTMLFormElement>) {
+  async function handleAnalyze(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setAnalyzeError("");
+    setAnalyzeResult(null);
 
-    if (!purchase.trim()) return;
+    const parsed = parsePurchaseInput(purchase);
+    if (!parsed) {
+      setAnalyzeError('Please include a purchase price, e.g. "Laptop worth 80000" or "Phone 25k".');
+      return;
+    }
 
-    setShowMessage(true);
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) {
+      // 1-click demo persona or offline user -> run identical safety checks locally as preview
+      const preview = computeDemoFallbackAnalysis(
+        parsed.item,
+        parsed.price,
+        currentBalance,
+        monthlyIncome,
+        monthlyExpenses,
+        monthlyEmi
+      );
+      setAnalyzeResult(preview);
+      return;
+    }
+
+    setIsAnalyzing(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/purchases/analyze`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          item: parsed.item,
+          price: parsed.price,
+          paymentMethod: "UPFRONT",
+        }),
+      });
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error("Session expired or unauthorized. Please log in again with your email and password.");
+        }
+        throw new Error("Could not analyze purchase on backend. Please try again.");
+      }
+
+      const data: AnalyzeResult = await res.json();
+      setAnalyzeResult(data);
+    } catch (error: any) {
+      console.error("Purchase analyze error:", error);
+      const rawMsg = error?.message || "";
+      if (rawMsg === "Failed to fetch" || rawMsg.includes("NetworkError")) {
+        setAnalyzeError("Backend is waking up (Render free tier takes ~30-60s). Please wait a moment and click Analyze again.");
+      } else {
+        setAnalyzeError(rawMsg || "Unable to connect to purchase analyzer backend.");
+      }
+    } finally {
+      setIsAnalyzing(false);
+    }
   }
 
   // LOADING STATE
@@ -772,7 +955,7 @@ export default function Dashboard() {
                 value={purchase}
                 onChange={(e) => {
                   setPurchase(e.target.value);
-                  setShowMessage(false);
+                  setAnalyzeError("");
                 }}
                 placeholder="e.g. Laptop worth ₹80,000"
                 aria-label="Enter your desired purchase"
@@ -781,19 +964,59 @@ export default function Dashboard() {
               <button
                 type="submit"
                 className="primary-button"
+                disabled={isAnalyzing}
               >
-                Analyze <ArrowRight size={15} />
+                {isAnalyzing ? "Analyzing..." : "Analyze"} <ArrowRight size={15} />
               </button>
 
             </form>
 
-            {showMessage && (
-              <p className="analyzer-message">
-                Purchase request received! Your financial
-                information is ready for analysis.
-                Connect the backend to generate a real
-                purchase recommendation.
+            {analyzeError && (
+              <p className="analyzer-message analyzer-error" role="alert">
+                {analyzeError}
               </p>
+            )}
+
+            {analyzeResult && (
+              <div className="analyzer-result-card" role="status">
+                <div className="analyzer-result-header">
+                  <span
+                    className={`verdict-badge verdict-${analyzeResult.finalRecommendation
+                      .toLowerCase()
+                      .replace(/\s+/g, "-")}`}
+                  >
+                    {analyzeResult.finalRecommendation}
+                  </span>
+                  <span className="validator-pill">
+                    Validator: {analyzeResult.validatorStatus}
+                  </span>
+                  {analyzeResult.isLocalPreview && (
+                    <span className="preview-pill">Demo Preview</span>
+                  )}
+                </div>
+
+                <p className="analyzer-result-text">
+                  {analyzeResult.explanation}
+                </p>
+
+                <div className="analyzer-result-metrics">
+                  <span>
+                    Max Safe Purchase:{" "}
+                    <strong>{formatCurrency(analyzeResult.maxSafePurchase ?? 0)}</strong>
+                  </span>
+                  {analyzeResult.projectedBalanceBadCase !== undefined && (
+                    <span>
+                      Bad-Case Balance:{" "}
+                      <strong>{formatCurrency(analyzeResult.projectedBalanceBadCase)}</strong>
+                    </span>
+                  )}
+                  {analyzeResult.triggeredRules && analyzeResult.triggeredRules.length > 0 && (
+                    <span>
+                      Rules: <strong>{analyzeResult.triggeredRules.join(", ")}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
             )}
 
             <div className="suggestions">
@@ -811,8 +1034,9 @@ export default function Dashboard() {
                       className="suggestion-chip"
                       key={item.name}
                       onClick={() => {
-                        setPurchase(item.name);
-                        setShowMessage(false);
+                        setPurchase(item.sample);
+                        setAnalyzeError("");
+                        setAnalyzeResult(null);
                       }}
                     >
                       <Icon size={14} />
