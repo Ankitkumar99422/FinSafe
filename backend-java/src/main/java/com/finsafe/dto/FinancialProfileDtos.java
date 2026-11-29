@@ -6,6 +6,7 @@ import java.util.List;
 public class FinancialProfileDtos {
 
     public static class ProfileSaveRequest {
+        private String fullName;
         private Integer age;
         private String occupation;
         private String employmentStatus;
@@ -16,6 +17,9 @@ public class FinancialProfileDtos {
         private List<GoalItem> goals;
 
         public ProfileSaveRequest() {}
+
+        public String getFullName() { return fullName; }
+        public void setFullName(String fullName) { this.fullName = fullName; }
 
         public Integer getAge() { return age; }
         public void setAge(Integer age) { this.age = age; }
@@ -44,6 +48,7 @@ public class FinancialProfileDtos {
         public static Builder builder() { return new Builder(); }
 
         public static class Builder {
+            private String fullName;
             private Integer age;
             private String occupation;
             private String employmentStatus;
@@ -53,6 +58,7 @@ public class FinancialProfileDtos {
             private BigDecimal monthlyEmi;
             private List<GoalItem> goals;
 
+            public Builder fullName(String fullName) { this.fullName = fullName; return this; }
             public Builder age(Integer age) { this.age = age; return this; }
             public Builder occupation(String occupation) { this.occupation = occupation; return this; }
             public Builder employmentStatus(String employmentStatus) { this.employmentStatus = employmentStatus; return this; }
@@ -64,6 +70,7 @@ public class FinancialProfileDtos {
 
             public ProfileSaveRequest build() {
                 ProfileSaveRequest req = new ProfileSaveRequest();
+                req.setFullName(this.fullName);
                 req.setAge(this.age);
                 req.setOccupation(this.occupation);
                 req.setEmploymentStatus(this.employmentStatus);

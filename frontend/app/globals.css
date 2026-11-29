@@ -2746,3 +2746,32 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.profile-field span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #4a6157;
+}
+
+.profile-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.goals-modal-cancel {
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid #d7e3dc;
+  background: #f5f8f6;
+  color: #172b25;
+  font-size: 13px;
+  font-weight: 600;
+}

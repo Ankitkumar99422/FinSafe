@@ -41,6 +41,7 @@ public class FinancialProfileService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
 
+        if (req.getFullName() != null && !req.getFullName().isBlank()) user.setFullName(req.getFullName().trim());
         if (req.getAge() != null) user.setAge(req.getAge());
         if (req.getOccupation() != null) user.setOccupation(req.getOccupation());
         if (req.getEmploymentStatus() != null) user.setEmploymentStatus(req.getEmploymentStatus());
@@ -54,7 +55,7 @@ public class FinancialProfileService {
         }
         accountRepository.save(account);
 
-        // Save income stream
+        // Save or update income stream
         if (req.getMonthlyIncome() != null && req.getMonthlyIncome().compareTo(BigDecimal.ZERO) > 0) {
             List<Income> existing = incomeRepository.findByUserIdAndIsActiveTrue(userId);
             if (existing.isEmpty()) {
@@ -72,32 +73,62 @@ public class FinancialProfileService {
             }
         }
 
-        // Save baseline expense
+        // Save or update baseline expense (avoid duplicate rows on profile updates)
         if (req.getMonthlyExpenses() != null && req.getMonthlyExpenses().compareTo(BigDecimal.ZERO) > 0) {
-            Expense expense = Expense.builder()
-                    .userId(userId)
-                    .category("Living Expenses")
-                    .amount(req.getMonthlyExpenses())
-                    .description("Monthly baseline expenses")
-                    .expenseDate(LocalDate.now())
-                    .build();
-            expenseRepository.save(expense);
+            List<Expense> recentExpenses = expenseRepository.findByUserIdAndExpenseDateAfterOrderByExpenseDateDesc(
+                    userId, LocalDate.now().minusDays(30));
+            Expense baseline = recentExpenses.stream()
+                    .filter(e -> "Monthly baseline expenses".equals(e.getDescription()))
+                    .findFirst()
+                    .orElse(null);
+
+            if (baseline != null) {
+                baseline.setAmount(req.getMonthlyExpenses());
+                baseline.setExpenseDate(LocalDate.now());
+                expenseRepository.save(baseline);
+            } else {
+                Expense expense = Expense.builder()
+                        .userId(userId)
+                        .category("Living Expenses")
+                        .amount(req.getMonthlyExpenses())
+                        .description("Monthly baseline expenses")
+                        .expenseDate(LocalDate.now())
+                        .build();
+                expenseRepository.save(expense);
+            }
         }
 
-        // Save active EMI if provided
-        if (req.getMonthlyEmi() != null && req.getMonthlyEmi().compareTo(BigDecimal.ZERO) > 0) {
-            Emi emi = Emi.builder()
-                    .userId(userId)
-                    .loanName("Monthly Commitment")
-                    .principalAmount(req.getMonthlyEmi().multiply(new BigDecimal("12")))
-                    .monthlyInstallment(req.getMonthlyEmi())
-                    .interestRateAnnual(BigDecimal.ZERO)
-                    .totalTenureMonths(12)
-                    .remainingMonths(12)
-                    .isActive(true)
-                    .startDate(LocalDate.now())
-                    .build();
-            emiRepository.save(emi);
+        // Save, update, or deactivate monthly EMI commitment
+        if (req.getMonthlyEmi() != null) {
+            List<Emi> activeEmis = emiRepository.findByUserIdAndIsActiveTrue(userId);
+            Emi commitment = activeEmis.stream()
+                    .filter(e -> "Monthly Commitment".equals(e.getLoanName()))
+                    .findFirst()
+                    .orElse(null);
+
+            if (req.getMonthlyEmi().compareTo(BigDecimal.ZERO) > 0) {
+                if (commitment != null) {
+                    commitment.setMonthlyInstallment(req.getMonthlyEmi());
+                    commitment.setPrincipalAmount(req.getMonthlyEmi().multiply(new BigDecimal("12")));
+                    emiRepository.save(commitment);
+                } else {
+                    Emi emi = Emi.builder()
+                            .userId(userId)
+                            .loanName("Monthly Commitment")
+                            .principalAmount(req.getMonthlyEmi().multiply(new BigDecimal("12")))
+                            .monthlyInstallment(req.getMonthlyEmi())
+                            .interestRateAnnual(BigDecimal.ZERO)
+                            .totalTenureMonths(12)
+                            .remainingMonths(12)
+                            .isActive(true)
+                            .startDate(LocalDate.now())
+                            .build();
+                    emiRepository.save(emi);
+                }
+            } else if (commitment != null) {
+                commitment.setIsActive(false);
+                emiRepository.save(commitment);
+            }
         }
 
         // Save goals

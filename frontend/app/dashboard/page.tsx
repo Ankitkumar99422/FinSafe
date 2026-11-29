@@ -292,6 +292,22 @@ export default function Dashboard() {
   const [goalSaving, setGoalSaving] = useState(false);
   const [goalError, setGoalError] = useState("");
 
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileSuccess, setProfileSuccess] = useState("");
+  const [profileForm, setProfileForm] = useState({
+    fullName: "",
+    age: "",
+    occupation: "",
+    employmentStatus: "FULL_TIME",
+    currentBalance: "",
+    monthlyIncome: "",
+    monthlyExpenses: "",
+    monthlyEmi: "",
+  });
+
   // LOAD SAVED USER DATA
 
   useEffect(() => {
@@ -629,6 +645,155 @@ export default function Dashboard() {
     }
   }
 
+  // UPDATE PROFILE MODAL & SUPABASE SYNC
+
+  async function openProfileModal() {
+    setProfileModalOpen(true);
+    setProfileError("");
+    setProfileSuccess("");
+    setProfileForm({
+      fullName: user.name || user.fullName || "",
+      age: onboarding.profile?.age ? String(onboarding.profile.age) : "",
+      occupation: onboarding.profile?.occupation || "",
+      employmentStatus: onboarding.profile?.employment || "FULL_TIME",
+      currentBalance: currentBalance ? String(currentBalance) : "0",
+      monthlyIncome: monthlyIncome ? String(monthlyIncome) : "0",
+      monthlyExpenses: monthlyExpenses ? String(monthlyExpenses) : "0",
+      monthlyEmi: monthlyEmi ? String(monthlyEmi) : "0",
+    });
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) return;
+
+    setProfileLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/financial-profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setProfileForm({
+          fullName: data.fullName || user.name || "",
+          age: data.age ? String(data.age) : "",
+          occupation: data.occupation || "",
+          employmentStatus: data.employmentStatus || "FULL_TIME",
+          currentBalance: data.currentBalance !== undefined && data.currentBalance !== null ? String(data.currentBalance) : "0",
+          monthlyIncome: data.monthlyIncome !== undefined && data.monthlyIncome !== null ? String(data.monthlyIncome) : "0",
+          monthlyExpenses: data.monthlyExpenses !== undefined && data.monthlyExpenses !== null ? String(data.monthlyExpenses) : "0",
+          monthlyEmi: data.monthlyEmi !== undefined && data.monthlyEmi !== null ? String(data.monthlyEmi) : "0",
+        });
+      }
+    } catch (err) {
+      console.warn("Unable to load profile:", err);
+    } finally {
+      setProfileLoading(false);
+    }
+  }
+
+  async function handleUpdateProfile(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setProfileError("");
+    setProfileSuccess("");
+
+    const trimmedName = profileForm.fullName.trim();
+    if (!trimmedName) {
+      setProfileError("Full name cannot be empty.");
+      return;
+    }
+
+    const payload = {
+      fullName: trimmedName,
+      age: profileForm.age ? Number(profileForm.age) : undefined,
+      occupation: profileForm.occupation.trim() || "Working Professional",
+      employmentStatus: profileForm.employmentStatus || "FULL_TIME",
+      currentBalance: Number(profileForm.currentBalance) || 0,
+      monthlyIncome: Number(profileForm.monthlyIncome) || 0,
+      monthlyExpenses: Number(profileForm.monthlyExpenses) || 0,
+      monthlyEmi: Number(profileForm.monthlyEmi) || 0,
+    };
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) {
+      const nextUser = { ...user, name: payload.fullName, fullName: payload.fullName };
+      const nextOnboarding: OnboardingData = {
+        ...onboarding,
+        profile: {
+          age: payload.age,
+          occupation: payload.occupation,
+          employment: payload.employmentStatus,
+        },
+        finances: {
+          currentBalance: payload.currentBalance,
+          monthlyIncome: payload.monthlyIncome,
+          monthlyExpenses: payload.monthlyExpenses,
+          monthlyEmi: payload.monthlyEmi,
+        },
+      };
+      setUser(nextUser);
+      setOnboarding(nextOnboarding);
+      localStorage.setItem("finsafe_user", JSON.stringify(nextUser));
+      localStorage.setItem("finsafe_onboarding", JSON.stringify(nextOnboarding));
+      setProfileSuccess("Profile updated locally (Demo Preview).");
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/financial-profile`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error("Session expired. Please log in again.");
+        }
+        throw new Error("Could not update profile in Supabase.");
+      }
+
+      const saved = await res.json();
+      const nextUser = {
+        ...user,
+        name: saved.fullName || payload.fullName,
+        fullName: saved.fullName || payload.fullName,
+        email: saved.email || user.email,
+      };
+      const nextOnboarding: OnboardingData = {
+        ...onboarding,
+        profile: {
+          age: saved.age ?? payload.age,
+          occupation: saved.occupation ?? payload.occupation,
+          employment: saved.employmentStatus ?? payload.employmentStatus,
+        },
+        finances: {
+          currentBalance: Number(saved.currentBalance ?? payload.currentBalance),
+          monthlyIncome: Number(saved.monthlyIncome ?? payload.monthlyIncome),
+          monthlyExpenses: Number(saved.monthlyExpenses ?? payload.monthlyExpenses),
+          monthlyEmi: Number(saved.monthlyEmi ?? payload.monthlyEmi),
+        },
+      };
+
+      setUser(nextUser);
+      setOnboarding(nextOnboarding);
+      localStorage.setItem("finsafe_user", JSON.stringify(nextUser));
+      localStorage.setItem("finsafe_onboarding", JSON.stringify(nextOnboarding));
+      setProfileSuccess("Profile updated and synced to Supabase!");
+    } catch (err: any) {
+      const rawMsg = err?.message || "";
+      if (rawMsg === "Failed to fetch" || rawMsg.includes("NetworkError")) {
+        setProfileError("Backend is waking up (Render free tier takes ~30-60s). Please try saving again.");
+      } else {
+        setProfileError(rawMsg || "Unable to update profile.");
+      }
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
   // LOADING STATE
 
   if (!isLoaded) {
@@ -678,7 +843,13 @@ export default function Dashboard() {
               <a
                 href={item.href}
                 key={item.name}
-                onClick={() => setSidebarOpen(false)}
+                onClick={(e) => {
+                  setSidebarOpen(false);
+                  if (item.name === "Settings") {
+                    e.preventDefault();
+                    openProfileModal();
+                  }
+                }}
                 className={`nav-item ${
                   index === 0 ? "active" : ""
                 }`}
@@ -1386,6 +1557,9 @@ export default function Dashboard() {
                         if (action.name === "Manage Goals") {
                           e.preventDefault();
                           openGoalsModal();
+                        } else if (action.name === "Update Profile") {
+                          e.preventDefault();
+                          openProfileModal();
                         }
                       }}
                     >
@@ -1563,6 +1737,155 @@ export default function Dashboard() {
                 </p>
               )}
             </form>
+          </div>
+        </div>
+      )}
+
+      {profileModalOpen && (
+        <div
+          className="goals-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-modal-title"
+          onClick={() => setProfileModalOpen(false)}
+        >
+          <div
+            className="goals-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="goals-modal-header">
+              <div className="goals-modal-title-group">
+                <User size={22} color="#103c32" />
+                <div>
+                  <h2 id="profile-modal-title">Update Financial Profile</h2>
+                  <p>Changes update your dashboard and Supabase records immediately.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="goals-modal-close"
+                onClick={() => setProfileModalOpen(false)}
+                aria-label="Close profile modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {profileLoading ? (
+              <p className="goals-empty">Loading your profile from Supabase...</p>
+            ) : (
+              <form className="goals-add-form" style={{ borderTop: "none", paddingTop: 0 }} onSubmit={handleUpdateProfile}>
+                <div className="goals-add-grid">
+                  <label className="profile-field">
+                    <span>Full Name</span>
+                    <input
+                      type="text"
+                      value={profileForm.fullName}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Age</span>
+                    <input
+                      type="number"
+                      min={18}
+                      max={120}
+                      value={profileForm.age}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, age: e.target.value }))}
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Occupation</span>
+                    <input
+                      type="text"
+                      value={profileForm.occupation}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, occupation: e.target.value }))}
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Employment Status</span>
+                    <select
+                      value={profileForm.employmentStatus}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, employmentStatus: e.target.value }))}
+                    >
+                      <option value="FULL_TIME">Full-Time</option>
+                      <option value="PART_TIME">Part-Time</option>
+                      <option value="FREELANCE">Freelance</option>
+                      <option value="STUDENT">Student</option>
+                      <option value="BUSINESS">Business</option>
+                    </select>
+                  </label>
+                  <label className="profile-field">
+                    <span>Current Balance (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={profileForm.currentBalance}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, currentBalance: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Monthly Income (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={profileForm.monthlyIncome}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, monthlyIncome: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Monthly Expenses (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={profileForm.monthlyExpenses}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, monthlyExpenses: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Monthly EMI (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={profileForm.monthlyEmi}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, monthlyEmi: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <div className="profile-modal-actions">
+                  <button
+                    type="button"
+                    className="goals-modal-cancel"
+                    onClick={() => setProfileModalOpen(false)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={profileSaving}
+                  >
+                    {profileSaving ? "Saving..." : "Save Profile"}
+                  </button>
+                </div>
+
+                {profileError && (
+                  <p className="analyzer-message analyzer-error" role="alert">
+                    {profileError}
+                  </p>
+                )}
+                {profileSuccess && (
+                  <p className="analyzer-message" role="status">
+                    {profileSuccess}
+                  </p>
+                )}
+              </form>
+            )}
           </div>
         </div>
       )}
