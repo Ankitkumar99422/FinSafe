@@ -67,6 +67,16 @@ type GoalItem = {
   image: string;
 };
 
+type GoalDetail = {
+  id?: number;
+  name: string;
+  targetAmount: number;
+  savedAmount: number;
+  priority: string;
+  targetDate?: string;
+  status?: string;
+};
+
 type AnalyzeResult = {
   decisionId?: number;
   item: string;
@@ -271,6 +281,17 @@ export default function Dashboard() {
   const [onboarding, setOnboarding] = useState<OnboardingData>({});
   const [isLoaded, setIsLoaded] = useState(false);
 
+  const [goalsModalOpen, setGoalsModalOpen] = useState(false);
+  const [detailedGoals, setDetailedGoals] = useState<GoalDetail[]>([]);
+  const [goalsLoading, setGoalsLoading] = useState(false);
+  const [newGoalName, setNewGoalName] = useState("");
+  const [newGoalTarget, setNewGoalTarget] = useState("");
+  const [newGoalSaved, setNewGoalSaved] = useState("");
+  const [newGoalDate, setNewGoalDate] = useState("");
+  const [newGoalPriority, setNewGoalPriority] = useState("HIGH");
+  const [goalSaving, setGoalSaving] = useState(false);
+  const [goalError, setGoalError] = useState("");
+
   // LOAD SAVED USER DATA
 
   useEffect(() => {
@@ -285,7 +306,22 @@ export default function Dashboard() {
       }
 
       if (savedOnboarding) {
-        setOnboarding(JSON.parse(savedOnboarding));
+        const parsedOnb = JSON.parse(savedOnboarding);
+        setOnboarding(parsedOnb);
+        if (Array.isArray(parsedOnb.goals) && parsedOnb.goals.length > 0) {
+          const perGoalTarget = Number(parsedOnb.targetAmount)
+            ? Math.round(Number(parsedOnb.targetAmount) / parsedOnb.goals.length)
+            : 0;
+          setDetailedGoals(
+            parsedOnb.goals.map((name: string) => ({
+              name,
+              targetAmount: perGoalTarget,
+              savedAmount: 0,
+              priority: "HIGH",
+              status: "IN_PROGRESS",
+            }))
+          );
+        }
       }
 
       // Check for live Supabase sync via Java Spring Boot backend
@@ -302,6 +338,21 @@ export default function Dashboard() {
                 name: dashData.fullName || prev?.name,
                 email: dashData.email || prev?.email,
               }));
+              const syncedGoals: GoalDetail[] = Array.isArray(dashData.goals)
+                ? dashData.goals.map((g: any) => ({
+                    id: g.id,
+                    name: g.name,
+                    targetAmount: Number(g.targetAmount) || 0,
+                    savedAmount: Number(g.savedAmount) || 0,
+                    priority: g.priority || "HIGH",
+                    targetDate: g.targetDate || "",
+                    status: "IN_PROGRESS",
+                  }))
+                : [];
+              if (syncedGoals.length > 0) {
+                setDetailedGoals(syncedGoals);
+              }
+              const summedTarget = syncedGoals.reduce((sum, g) => sum + g.targetAmount, 0);
               setOnboarding((prev: any) => ({
                 ...prev,
                 finances: {
@@ -310,9 +361,10 @@ export default function Dashboard() {
                   monthlyExpenses: dashData.monthlyExpenses,
                   monthlyEmi: dashData.monthlyEmi,
                 },
-                goals: (dashData.goals && dashData.goals.length > 0)
-                  ? dashData.goals.map((g: any) => g.name)
+                goals: syncedGoals.length > 0
+                  ? syncedGoals.map((g) => g.name)
                   : prev?.goals || [],
+                targetAmount: summedTarget > 0 ? summedTarget : prev?.targetAmount,
               }));
             }
           })
@@ -429,6 +481,151 @@ export default function Dashboard() {
       }
     } finally {
       setIsAnalyzing(false);
+    }
+  }
+
+  // GOALS MODAL & SUPABASE SYNC
+
+  async function openGoalsModal() {
+    setGoalsModalOpen(true);
+    setGoalError("");
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) return;
+
+    setGoalsLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/goals`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const list = await res.json();
+        const mapped: GoalDetail[] = Array.isArray(list)
+          ? list.map((g: any) => ({
+              id: g.id,
+              name: g.goalName || g.name || "Savings Goal",
+              targetAmount: Number(g.targetAmount) || 0,
+              savedAmount: Number(g.savedAmount) || 0,
+              priority: g.priority || "HIGH",
+              targetDate: g.targetDate || "",
+              status: g.status || "IN_PROGRESS",
+            }))
+          : [];
+        setDetailedGoals(mapped);
+        const total = mapped.reduce((sum, g) => sum + g.targetAmount, 0);
+        setOnboarding((prev) => ({
+          ...prev,
+          goals: mapped.map((g) => g.name),
+          targetAmount: total > 0 ? total : prev.targetAmount,
+        }));
+      }
+    } catch (err) {
+      console.warn("Unable to load goals:", err);
+    } finally {
+      setGoalsLoading(false);
+    }
+  }
+
+  async function handleCreateGoal(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setGoalError("");
+
+    const trimmedName = newGoalName.trim();
+    const target = Number(newGoalTarget);
+    const saved = Number(newGoalSaved) || 0;
+
+    if (!trimmedName) {
+      setGoalError("Please enter a goal name.");
+      return;
+    }
+    if (!target || target <= 0) {
+      setGoalError("Please enter a valid target amount greater than 0.");
+      return;
+    }
+
+    const defaultDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split("T")[0];
+    const targetDate = newGoalDate || defaultDate;
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) {
+      const localGoal: GoalDetail = {
+        name: trimmedName,
+        targetAmount: target,
+        savedAmount: saved,
+        priority: newGoalPriority,
+        targetDate,
+        status: saved >= target ? "REACHED" : "IN_PROGRESS",
+      };
+      const updated = [...detailedGoals, localGoal];
+      setDetailedGoals(updated);
+      const total = updated.reduce((sum, g) => sum + g.targetAmount, 0);
+      setOnboarding((prev) => {
+        const next = {
+          ...prev,
+          goals: updated.map((g) => g.name),
+          targetAmount: total,
+        };
+        localStorage.setItem("finsafe_onboarding", JSON.stringify(next));
+        return next;
+      });
+      setNewGoalName("");
+      setNewGoalTarget("");
+      setNewGoalSaved("");
+      setNewGoalDate("");
+      return;
+    }
+
+    setGoalSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/goals`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          goalName: trimmedName,
+          targetAmount: target,
+          savedAmount: saved,
+          targetDate,
+          priority: newGoalPriority,
+          status: saved >= target ? "REACHED" : "IN_PROGRESS",
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error("Could not save goal to Supabase. Please verify your inputs.");
+      }
+
+      const created = await res.json();
+      const addedGoal: GoalDetail = {
+        id: created.id,
+        name: created.goalName || trimmedName,
+        targetAmount: Number(created.targetAmount) || target,
+        savedAmount: Number(created.savedAmount) || saved,
+        priority: created.priority || newGoalPriority,
+        targetDate: created.targetDate || targetDate,
+        status: created.status || "IN_PROGRESS",
+      };
+
+      const updated = [...detailedGoals, addedGoal];
+      setDetailedGoals(updated);
+      const total = updated.reduce((sum, g) => sum + g.targetAmount, 0);
+      setOnboarding((prev) => ({
+        ...prev,
+        goals: updated.map((g) => g.name),
+        targetAmount: total,
+      }));
+      setNewGoalName("");
+      setNewGoalTarget("");
+      setNewGoalSaved("");
+      setNewGoalDate("");
+    } catch (err: any) {
+      setGoalError(err?.message || "Failed to create goal.");
+    } finally {
+      setGoalSaving(false);
     }
   }
 
@@ -869,10 +1066,10 @@ export default function Dashboard() {
             </div>
 
             {savingsGoals.length > 0 ? (
-              savingsGoals.map((goal) => (
+              savingsGoals.map((goal, idx) => (
                 <div
                   className="goal-item"
-                  key={goal}
+                  key={`${goal}-${idx}`}
                 >
 
                   <div
@@ -902,7 +1099,11 @@ export default function Dashboard() {
               </p>
             )}
 
-            <button className="outline-button">
+            <button
+              type="button"
+              className="outline-button"
+              onClick={openGoalsModal}
+            >
               View All Goals <ArrowRight size={15} />
             </button>
 
@@ -1181,6 +1382,12 @@ export default function Dashboard() {
                       href={action.href}
                       className="quick-action"
                       key={action.name}
+                      onClick={(e) => {
+                        if (action.name === "Manage Goals") {
+                          e.preventDefault();
+                          openGoalsModal();
+                        }
+                      }}
                     >
 
                       <span className="quick-action-label">
@@ -1223,6 +1430,142 @@ export default function Dashboard() {
         </footer>
 
       </section>
+
+      {goalsModalOpen && (
+        <div
+          className="goals-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="goals-modal-title"
+          onClick={() => setGoalsModalOpen(false)}
+        >
+          <div
+            className="goals-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="goals-modal-header">
+              <div className="goals-modal-title-group">
+                <Target size={22} color="#103c32" />
+                <div>
+                  <h2 id="goals-modal-title">All Savings Goals</h2>
+                  <p>
+                    Total Target: <strong>{formatCurrency(targetAmount)}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="goals-modal-close"
+                onClick={() => setGoalsModalOpen(false)}
+                aria-label="Close goals modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="goals-modal-list">
+              {goalsLoading ? (
+                <p className="goals-empty">Loading goals from Supabase...</p>
+              ) : detailedGoals.length > 0 ? (
+                detailedGoals.map((g, idx) => {
+                  const pct =
+                    g.targetAmount > 0
+                      ? Math.min(100, Math.round((g.savedAmount / g.targetAmount) * 100))
+                      : 0;
+                  return (
+                    <div className="goals-modal-item" key={`${g.id ?? g.name}-${idx}`}>
+                      <div className="goals-modal-item-top">
+                        <div className="goals-modal-item-left">
+                          <div
+                            className="goal-image"
+                            style={{ backgroundImage: `url(${getGoalImage(g.name)})` }}
+                          />
+                          <div>
+                            <strong>{g.name}</strong>
+                            <div className="goals-modal-meta">
+                              <span>Priority: {g.priority}</span>
+                              {g.targetDate && <span>Target Date: {g.targetDate}</span>}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="goals-modal-amounts">
+                          <strong>{formatCurrency(g.targetAmount)}</strong>
+                          <span>Saved: {formatCurrency(g.savedAmount)} ({pct}%)</span>
+                        </div>
+                      </div>
+                      <div className="goals-progress-track">
+                        <div
+                          className="goals-progress-fill"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="goals-empty">
+                  No goals saved yet. Add your first savings goal below.
+                </p>
+              )}
+            </div>
+
+            <form className="goals-add-form" onSubmit={handleCreateGoal}>
+              <h3>Add New Savings Goal</h3>
+              <div className="goals-add-grid">
+                <input
+                  type="text"
+                  placeholder="Goal name (e.g. Emergency Fund)"
+                  value={newGoalName}
+                  onChange={(e) => setNewGoalName(e.target.value)}
+                  required
+                />
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Target amount (₹)"
+                  value={newGoalTarget}
+                  onChange={(e) => setNewGoalTarget(e.target.value)}
+                  required
+                />
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Saved so far (₹)"
+                  value={newGoalSaved}
+                  onChange={(e) => setNewGoalSaved(e.target.value)}
+                />
+                <input
+                  type="date"
+                  value={newGoalDate}
+                  onChange={(e) => setNewGoalDate(e.target.value)}
+                  aria-label="Target date"
+                />
+                <select
+                  value={newGoalPriority}
+                  onChange={(e) => setNewGoalPriority(e.target.value)}
+                  aria-label="Priority"
+                >
+                  <option value="HIGH">HIGH Priority</option>
+                  <option value="MEDIUM">MEDIUM Priority</option>
+                  <option value="LOW">LOW Priority</option>
+                </select>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={goalSaving}
+                >
+                  {goalSaving ? "Saving..." : "Add Goal"}
+                </button>
+              </div>
+              {goalError && (
+                <p className="analyzer-message analyzer-error" role="alert">
+                  {goalError}
+                </p>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
 
     </main>
   );
