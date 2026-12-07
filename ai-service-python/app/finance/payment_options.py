@@ -1,36 +1,94 @@
 from app.finance.affordability import check_affordability
 
 
-def calculate_emi(principal, annual_rate_percent, tenure_months):
-    if principal <= 0 or tenure_months <= 0:
-        raise ValueError("principal and tenure_months must be positive")
-    if annual_rate_percent < 0:
-        raise ValueError("annual_rate_percent cannot be negative")
-    r = annual_rate_percent / 12 / 100
-    if r == 0:
-        emi = principal / tenure_months
-    else:
-        growth = (1 + r) ** tenure_months
-        emi = principal * r * growth / (growth - 1)
-    total_paid = emi * tenure_months
-    return {"emi": round(emi, 2), "total_paid": round(total_paid, 2),
-            "total_interest": round(total_paid - principal, 2)}
+def calculate_emi(principal, annual_rate, tenure_months):
+    if principal <= 0:
+        raise ValueError("Principal must be positive.")
+
+    if annual_rate < 0:
+        raise ValueError("Interest rate cannot be negative.")
+
+    if tenure_months <= 0:
+        raise ValueError("Tenure must be positive.")
+
+    monthly_rate = annual_rate / (12 * 100)
+
+    if monthly_rate == 0:
+        return principal / tenure_months
+
+    emi = (
+        principal
+        * monthly_rate
+        * (1 + monthly_rate) ** tenure_months
+        / ((1 + monthly_rate) ** tenure_months - 1)
+    )
+
+    return emi
 
 
 def compare_payment_options(forecast, purchase_amount, emi_offers):
+    if purchase_amount <= 0:
+        raise ValueError("Purchase amount must be positive.")
+
+    horizon_days = int(forecast.get("horizon_days", 30))
+
+    if horizon_days <= 0:
+        raise ValueError("Forecast horizon must be positive.")
+
+    # Approximate number of monthly instalments in the forecast.
+    installments_in_horizon = (horizon_days + 29) // 30
+
     options = []
-    buy = check_affordability(forecast, purchase_amount)
-    options.append({"option": "buy_now", "monthly_payment": 0.0, "total_cost": float(purchase_amount),
-                    "extra_cost": 0.0, "verdict": buy["verdict"], "months_checked": 0,
-                    "balance_after_bad_case": buy["balance_after_bad_case"]})
+
+    # Buy now option
+    buy_result = check_affordability(forecast, purchase_amount)
+
+    options.append({
+        "option": "buy_now",
+        "verdict": buy_result["verdict"],
+        "amount": float(purchase_amount),
+        "extra_cost": 0.0,
+        "monthly_installment": 0.0,
+        "monthly_payment": 0.0,
+        "total_payment": float(purchase_amount),
+        "total_cost": float(purchase_amount),
+        "balance_after_bad_case": buy_result["balance_after_bad_case"],
+    })
+
+    # EMI options
     for offer in emi_offers:
-        calc = calculate_emi(purchase_amount, offer["annual_rate_percent"], offer["tenure_months"])
-        first = check_affordability(forecast, calc["emi"])
-        options.append({"option": "emi", "tenure_months": offer["tenure_months"],
-                        "annual_rate_percent": offer["annual_rate_percent"],
-                        "monthly_payment": calc["emi"], "total_cost": calc["total_paid"],
-                        "extra_cost": calc["total_interest"], "verdict": first["verdict"],
-                        "months_checked": 1,
-                        "balance_after_bad_case": first["balance_after_bad_case"]})
-    return {"purchase_amount": float(purchase_amount), "options": options,
-            "forecast_status": forecast["forecast_status"], "uncertain_items": forecast["uncertain_items"]}
+
+        tenure = int(offer["tenure_months"])
+        annual_rate = float(offer["annual_rate_percent"])
+
+        emi = calculate_emi(purchase_amount, annual_rate, tenure)
+
+        total_payment = emi * tenure
+        extra_cost = total_payment - purchase_amount
+
+        # Calculate the total EMI obligation during the forecast.
+        emi_outflow_in_horizon = emi * min(installments_in_horizon, tenure)
+
+        emi_result = check_affordability(forecast, emi_outflow_in_horizon)
+
+        options.append({
+            "option": "emi",
+            "verdict": emi_result["verdict"],
+            "tenure_months": tenure,
+            "annual_rate_percent": annual_rate,
+            "monthly_installment": round(emi, 2),
+            "monthly_payment": round(emi, 2),
+            "installments_in_horizon": min(installments_in_horizon, tenure),
+            "forecast_period_emi_total": round(emi_outflow_in_horizon, 2),
+            "total_payment": round(total_payment, 2),
+            "total_cost": round(total_payment, 2),
+            "extra_cost": round(extra_cost, 2),
+            "balance_after_bad_case": emi_result["balance_after_bad_case"],
+        })
+
+    return {
+        "purchase_amount": float(purchase_amount),
+        "options": options,
+        "forecast_status": forecast.get("forecast_status", "normal"),
+        "uncertain_items": forecast.get("uncertain_items", []),
+    }

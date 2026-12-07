@@ -1,0 +1,31 @@
+{
+  "target": "daily irregular net cash flow (Salary and Rent excluded)",
+  "cutoff": "2023-10-01",
+  "train_rows": 266,
+  "test_rows": 93,
+  "model_training_end_date": "2024-01-01",
+  "xgboost": {
+    "mae": 2928.6958550311674,
+    "rmse": 5622.278431026043
+  },
+  "zero_baseline": {
+    "mae": 811.9264516129033,
+    "rmse": 3190.3770432918177
+  },
+  "past_7_day_mean_baseline": {
+    "mae": 1286.8195852534561,
+    "rmse": 3479.7159755979546
+  },
+  "selected_forecaster": "zero_baseline",
+  "feature_columns": [
+    "irregular_lag_1",
+    "irregular_lag_7",
+    "irregular_mean_7",
+    "irregular_std_7",
+    "irregular_mean_30",
+    "day_of_month",
+    "day_of_week",
+    "is_month_start"
+  ],
+  "note": "Chronological holdout; metrics are for this dataset and are not a guarantee of future performance."
+}
