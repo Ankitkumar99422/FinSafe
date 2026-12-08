@@ -1078,7 +1078,18 @@ a {
 }
 
 .analyzer-form {
-  max-width: 75%;
+  max-width: 100%;
+  flex-wrap: nowrap;
+}
+
+.analyzer-form .primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .analyzer-laptop {
@@ -1114,6 +1125,10 @@ a {
 .analyzer-error {
   color: #b42318;
   font-weight: 500;
+  background: rgba(254, 242, 242, 0.96);
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
 }
 
 .analyzer-result-card {
