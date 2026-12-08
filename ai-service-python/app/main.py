@@ -105,6 +105,7 @@ class AnalyzeRequest(BaseModel):
     monthlyIncome: float = 0.0
     monthlyExpenses: float = 0.0
     monthlyEmi: float = 0.0
+    balanceIncludesIncome: bool = False
     horizonDays: int = 30
     safetyReserve: float = DEFAULT_SAFETY_RESERVE
     today: Optional[str] = None
@@ -120,6 +121,7 @@ class ChatRequest(BaseModel):
     monthlyIncome: float = 0.0
     monthlyExpenses: float = 0.0
     monthlyEmi: float = 0.0
+    balanceIncludesIncome: bool = False
     horizonDays: int = 30
     today: Optional[str] = None
     transactions: List[TransactionItem] = Field(default_factory=list)
@@ -213,10 +215,20 @@ def _build_forecast(req: AnalyzeRequest | ChatRequest, today_str: str) -> Dict[s
     expenses = float(req.monthlyExpenses)
     emi = float(req.monthlyEmi)
     balance = float(req.currentBalance)
+    includes_income = bool(getattr(req, "balanceIncludesIncome", False))
 
     bad_case_expenses = expenses * 1.25
-    projected_typical = balance + income - expenses - emi
-    projected_bad_case = balance + income - bad_case_expenses - emi
+    if includes_income:
+        # Available Balance already includes monthly income; predict from Available Balance only
+        projected_typical = balance - expenses - emi
+        projected_bad_case = balance - bad_case_expenses - emi
+        method_name = "available_balance_stress_25pct"
+    else:
+        projected_typical = balance + income - expenses - emi
+        projected_bad_case = balance + income - bad_case_expenses - emi
+        method_name = "profile_stress_baseline_25pct"
+
+    monthly_surplus = income - expenses - emi
 
     return {
         "horizon_days": int(req.horizonDays),
@@ -227,8 +239,9 @@ def _build_forecast(req: AnalyzeRequest | ChatRequest, today_str: str) -> Dict[s
         "irregular_net_bad_case": round(-bad_case_expenses, 2),
         "projected_balance_typical": round(projected_typical, 2),
         "projected_balance_bad_case": round(projected_bad_case, 2),
+        "monthly_surplus": round(monthly_surplus, 2),
         "forecast_status": "normal",
-        "forecast_method": "profile_stress_baseline_25pct",
+        "forecast_method": method_name,
         "uncertain_items": [],
     }
 

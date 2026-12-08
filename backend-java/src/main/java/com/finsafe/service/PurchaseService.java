@@ -111,11 +111,13 @@ public class PurchaseService {
         if (price != null) {
             payload.put("price", price);
         }
+        BigDecimal availableBalance = ctx.balance().add(ctx.totalIncome());
         payload.put("paymentMethod", paymentMethod != null ? paymentMethod : "AUTO");
-        payload.put("currentBalance", ctx.balance());
+        payload.put("currentBalance", availableBalance);
         payload.put("monthlyIncome", ctx.totalIncome());
         payload.put("monthlyExpenses", ctx.totalExpenses());
         payload.put("monthlyEmi", ctx.totalEmi());
+        payload.put("balanceIncludesIncome", true);
         payload.put("horizonDays", 30);
         payload.put("safetyReserve", MIN_SAFETY_BUFFER);
         payload.put("today", LocalDate.now().toString());
@@ -301,10 +303,10 @@ public class PurchaseService {
         }
 
         if (lower.contains("balance") || lower.contains("how much money")) {
+            BigDecimal availableBalance = ctx.balance().add(ctx.totalIncome());
             fallback.setIntent("balance_query");
             fallback.setConfidence(0.90);
-            fallback.setAnswer("Your current liquid balance is ₹" + ctx.balance().setScale(0, RoundingMode.HALF_UP)
-                    + ", and your monthly income is ₹" + ctx.totalIncome().setScale(0, RoundingMode.HALF_UP) + ".");
+            fallback.setAnswer("Your current available balance is ₹" + availableBalance.setScale(0, RoundingMode.HALF_UP) + ".");
         } else if (lower.contains("upcoming") || lower.contains("bill") || lower.contains("emi") || lower.contains("expense")) {
             fallback.setIntent("upcoming_expenses");
             fallback.setConfidence(0.85);
@@ -331,7 +333,8 @@ public class PurchaseService {
     }
 
     private AnalyzeResponse runJavaFallbackAnalysis(FinancialContext ctx, AnalyzeRequest request, String queryText, String paymentMethod) {
-        BigDecimal balance = ctx.balance();
+        // Unified Available Balance = Bank Balance + Monthly Income; predictions run on Available Balance only
+        BigDecimal balance = ctx.balance().add(ctx.totalIncome());
         BigDecimal totalIncome = ctx.totalIncome();
         BigDecimal totalExpenses = ctx.totalExpenses();
         BigDecimal totalEmi = ctx.totalEmi();
@@ -350,10 +353,11 @@ public class PurchaseService {
         List<String> reasons = new ArrayList<>();
 
         BigDecimal badCaseExpenses = totalExpenses.multiply(new BigDecimal("1.25"));
-        BigDecimal projectedTypical = balance.add(totalIncome).subtract(totalExpenses).subtract(totalEmi);
-        BigDecimal projectedBadCase = balance.add(totalIncome).subtract(badCaseExpenses).subtract(totalEmi);
+        BigDecimal projectedTypical = balance.subtract(totalExpenses).subtract(totalEmi);
+        BigDecimal projectedBadCase = balance.subtract(badCaseExpenses).subtract(totalEmi);
         BigDecimal maxSafePurchase = projectedBadCase.subtract(MIN_SAFETY_BUFFER).max(BigDecimal.ZERO)
                 .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal monthlySurplus = totalIncome.subtract(totalExpenses).subtract(totalEmi);
 
         List<PaymentOptionDto> paymentOptions = new ArrayList<>();
         List<GoalImpactDto> goalImpacts = new ArrayList<>();
@@ -366,7 +370,7 @@ public class PurchaseService {
             reasons.add("Purchase price must be positive.");
         } else {
             paymentOptions = computePaymentOptions(price, balance, totalIncome, totalEmi, projectedTypical, projectedBadCase);
-            goalImpacts = computeGoalImpacts(ctx.goals(), price, balance, projectedTypical);
+            goalImpacts = computeGoalImpacts(ctx.goals(), price, monthlySurplus);
 
             boolean hasCash = balance.compareTo(price) >= 0;
             BigDecimal afterBadCase = projectedBadCase.subtract(price);
@@ -385,7 +389,7 @@ public class PurchaseService {
                 candidateRec = "Wait";
                 if (!hasCash) {
                     BigDecimal shortfall = price.subtract(balance).setScale(0, RoundingMode.HALF_UP);
-                    reasons.add("Current balance (₹" + balance.setScale(0, RoundingMode.HALF_UP)
+                    reasons.add("Available balance (₹" + balance.setScale(0, RoundingMode.HALF_UP)
                             + ") is ₹" + shortfall + " short for paying upfront.");
                     triggeredRules.add("V5_CASH_ON_HAND");
                     validatorStatus = "MODIFY";
@@ -400,7 +404,7 @@ public class PurchaseService {
                     finalRec = "Wait";
                     validatorStatus = "MODIFY";
                     triggeredRules.add("V5_CASH_ON_HAND");
-                    reasons.add("Current balance (₹" + balance.setScale(0, RoundingMode.HALF_UP) + ") is insufficient for upfront cash purchase.");
+                    reasons.add("Available balance (₹" + balance.setScale(0, RoundingMode.HALF_UP) + ") is insufficient for upfront cash purchase.");
                 } else if (!bufferPreserved) {
                     finalRec = "Wait";
                     validatorStatus = "MODIFY";
@@ -560,9 +564,9 @@ public class PurchaseService {
         return BigDecimal.valueOf(emi).round(MathContext.DECIMAL64).setScale(2, RoundingMode.HALF_UP);
     }
 
-    private List<GoalImpactDto> computeGoalImpacts(List<Goal> goals, BigDecimal price, BigDecimal balance, BigDecimal projectedTypical) {
+    private List<GoalImpactDto> computeGoalImpacts(List<Goal> goals, BigDecimal price, BigDecimal monthlySurplus) {
         List<GoalImpactDto> list = new ArrayList<>();
-        double capacity = Math.max(0.0, projectedTypical.subtract(balance).doubleValue());
+        double capacity = Math.max(0.0, monthlySurplus.doubleValue());
         LocalDate today = LocalDate.now();
         for (Goal g : goals) {
             double remaining = Math.max(0.0, g.getTargetAmount().subtract(g.getSavedAmount()).doubleValue());

@@ -286,13 +286,14 @@ function computeDemoFallbackAnalysis(
   expenses: number,
   emi: number
 ): AnalyzeResult {
+  const availableBalance = balance + income;
   const minSafetyBuffer = 10000;
   const badCaseExpenses = expenses * 1.25;
-  const projectedTypical = balance + income - expenses - emi;
-  const projectedBadCase = balance + income - badCaseExpenses - emi;
+  const projectedTypical = availableBalance - expenses - emi;
+  const projectedBadCase = availableBalance - badCaseExpenses - emi;
   const maxSafePurchase = Math.max(projectedBadCase - minSafetyBuffer, 0);
 
-  const hasCash = balance >= price;
+  const hasCash = availableBalance >= price;
   const bufferPreserved = projectedBadCase - price >= minSafetyBuffer;
   const sixMonthEmi = Math.round((price * 1.041) / 6);
 
@@ -314,7 +315,7 @@ function computeDemoFallbackAnalysis(
     finalRec = "Wait";
     validatorStatus = "MODIFY";
     triggeredRules.push("V5_CASH_ON_HAND");
-    reasons.push(`Current balance (${formatCurrency(balance)}) is insufficient for upfront purchase.`);
+    reasons.push(`Current balance (${formatCurrency(availableBalance)}) is insufficient for upfront purchase.`);
   } else if (candidate === "Buy Now" && !bufferPreserved) {
     finalRec = "Wait";
     validatorStatus = "MODIFY";
@@ -380,7 +381,7 @@ function computeDemoFallbackAnalysis(
     finalRecommendation: finalRec,
     candidateRecommendation: candidate,
     validatorStatus,
-    balanceBeforePurchase: balance,
+    balanceBeforePurchase: availableBalance,
     projectedBalanceTypical: projectedTypical,
     projectedBalanceBadCase: projectedBadCase,
     maxSafePurchase,
@@ -412,7 +413,7 @@ export default function Dashboard() {
   const [chatResult, setChatResult] = useState<ChatAssistantResult | null>(null);
   const [analyzeError, setAnalyzeError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [showBalance, setShowBalance] = useState(true);
+  const [showBalance, setShowBalance] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   const [user, setUser] = useState<UserData>({});
@@ -599,6 +600,7 @@ export default function Dashboard() {
   const finances = onboarding.finances || {};
   const monthlyIncome = Number(finances.monthlyIncome) || 0;
   const currentBalance = Number(finances.currentBalance) || 0;
+  const availableBalance = currentBalance + monthlyIncome;
   const monthlyExpenses = Number(finances.monthlyExpenses) || 0;
   const monthlyEmi = Number(finances.monthlyEmi) || 0;
   const monthlySurplus = monthlyIncome - monthlyExpenses - monthlyEmi;
@@ -610,14 +612,14 @@ export default function Dashboard() {
   // Dynamic Health Score (0-100) for Recharts gauge
   const healthScore = useMemo(() => {
     if (monthlyIncome <= 0) {
-      return currentBalance >= 10000 ? 60 : 35;
+      return availableBalance >= 10000 ? 60 : 35;
     }
     let score = 50 + (monthlySurplus / monthlyIncome) * 40;
-    if (currentBalance >= 10000) score += 15;
+    if (availableBalance >= 10000) score += 15;
     else score -= 10;
     if (monthlyEmi / monthlyIncome > 0.4) score -= 20;
     return Math.max(5, Math.min(100, Math.round(score)));
-  }, [monthlyIncome, monthlySurplus, currentBalance, monthlyEmi]);
+  }, [monthlyIncome, monthlySurplus, availableBalance, monthlyEmi]);
 
   const spendingChartData = useMemo(() => {
     const positiveSurplus = Math.max(0, monthlySurplus);
@@ -640,10 +642,10 @@ export default function Dashboard() {
   // Live financial notifications
   const notifications = useMemo(() => {
     const list: { title: string; detail: string; type: "warn" | "ok" }[] = [];
-    if (currentBalance < 10000) {
+    if (availableBalance < 10000) {
       list.push({
         title: "Low Safety Reserve (Rule V4)",
-        detail: `Current balance (${formatCurrency(currentBalance)}) is below the ₹10,000 minimum buffer.`,
+        detail: `Available balance (${formatCurrency(availableBalance)}) is below the ₹10,000 minimum buffer.`,
         type: "warn",
       });
     }
@@ -672,12 +674,12 @@ export default function Dashboard() {
     if (list.length === 0) {
       list.push({
         title: "Finances Looking Healthy",
-        detail: `Your buffer (${formatCurrency(currentBalance)}) and surplus (${formatCurrency(monthlySurplus)}) are on track.`,
+        detail: `Your safety buffer and monthly surplus (${formatCurrency(monthlySurplus)}) are on track.`,
         type: "ok",
       });
     }
     return list;
-  }, [currentBalance, monthlySurplus, monthlyIncome, monthlyEmi, decisionsHistory]);
+  }, [availableBalance, monthlySurplus, monthlyIncome, monthlyEmi, decisionsHistory]);
 
   const filteredDecisions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -752,7 +754,7 @@ export default function Dashboard() {
           });
           return;
         }
-        let demoAnswer = `Your current balance is ${formatCurrency(currentBalance)} with monthly income ${formatCurrency(monthlyIncome)} and monthly surplus ${formatCurrency(monthlySurplus)}.`;
+        let demoAnswer = `Your available balance is ${formatCurrency(availableBalance)} with monthly surplus ${formatCurrency(monthlySurplus)}.`;
         let demoIntent = "balance_query";
         if (lower.includes("goal")) {
           demoIntent = "goal_impact";
@@ -1556,7 +1558,7 @@ export default function Dashboard() {
 
                 <div className="stat-value">
                   {showBalance
-                    ? formatCurrency(currentBalance)
+                    ? formatCurrency(availableBalance)
                     : "••••••"}
 
                   <button
@@ -1583,20 +1585,6 @@ export default function Dashboard() {
                       <EyeOff size={17} />
                     )}
                   </button>
-                </div>
-
-              </div>
-
-              <div className="stat-divider" />
-
-              <div className="stat-item">
-
-                <div className="stat-label">
-                  Monthly Income
-                </div>
-
-                <div className="stat-value">
-                  {formatCurrency(monthlyIncome)}
                 </div>
 
               </div>
@@ -2258,9 +2246,9 @@ export default function Dashboard() {
               />
 
               <div>
-                <strong>Monthly Income</strong>
+                <strong>Available Balance</strong>
                 <p>
-                  {formatCurrency(monthlyIncome)}
+                  {showBalance ? formatCurrency(availableBalance) : "••••••"}
                 </p>
               </div>
 

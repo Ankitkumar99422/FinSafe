@@ -24,7 +24,10 @@ def calculate_goal_impact(goal, forecast, purchase_amount, today):
     months_left = days_left / 30
     required_before = remaining / months_left
     required_after = (remaining + purchase_amount) / months_left
-    capacity = max(0.0, forecast["projected_balance_typical"] - forecast["current_balance"])
+    if "monthly_surplus" in forecast:
+        capacity = max(0.0, float(forecast["monthly_surplus"]))
+    else:
+        capacity = max(0.0, forecast["projected_balance_typical"] - forecast["current_balance"])
 
     if required_before > capacity:
         status = "already_off_track"
