@@ -3014,7 +3014,9 @@ a {
   color: #92400e;
 }
 
-.opt-verdict-not_affordable {
+.opt-verdict-not_affordable,
+.opt-verdict-insufficient_cash,
+.opt-verdict-high_dti {
   color: #991b1b;
 }
 

@@ -343,7 +343,13 @@ function computeDemoFallbackAnalysis(
   const paymentOptions: PaymentOption[] = [
     {
       option: "buy_now",
-      verdict: bufferPreserved ? "affordable" : projectedTypical - price >= minSafetyBuffer ? "risky" : "not_affordable",
+      verdict: !hasCash
+        ? "insufficient_cash"
+        : bufferPreserved
+          ? "affordable"
+          : projectedTypical - price >= minSafetyBuffer
+            ? "risky"
+            : "not_affordable",
       monthlyPayment: 0,
       totalCost: price,
       extraCost: 0,
@@ -357,7 +363,12 @@ function computeDemoFallbackAnalysis(
       totalCost: sixMonthEmi * 6,
       extraCost: Math.max(0, sixMonthEmi * 6 - price),
       balanceAfterBadCase: projectedBadCase - sixMonthEmi,
-      verdict: projectedBadCase - sixMonthEmi >= minSafetyBuffer ? "affordable" : "not_affordable",
+      verdict:
+        income <= 0 || sixMonthEmi / income > 0.4 || (emi + sixMonthEmi) / income > 0.45
+          ? "high_dti"
+          : projectedBadCase - sixMonthEmi >= minSafetyBuffer
+            ? "affordable"
+            : "not_affordable",
     },
   ];
 
@@ -2115,7 +2126,15 @@ export default function Dashboard() {
                                 : `${opt.tenureMonths}m EMI (${formatCurrency(opt.monthlyPayment)}/mo)`}
                             </span>
                             <strong className={`opt-verdict-${opt.verdict}`}>
-                              {opt.verdict}
+                              {opt.verdict === "insufficient_cash"
+                                ? "Insufficient Cash"
+                                : opt.verdict === "high_dti"
+                                  ? "High EMI Burden"
+                                  : opt.verdict === "not_affordable"
+                                    ? "Not Affordable"
+                                    : opt.verdict === "risky"
+                                      ? "Risky"
+                                      : "Affordable"}
                             </strong>
                           </div>
                         ))}

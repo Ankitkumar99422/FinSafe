@@ -365,23 +365,31 @@ public class PurchaseService {
             triggeredRules.add("V1_INPUT_SANITY");
             reasons.add("Purchase price must be positive.");
         } else {
-            paymentOptions = computePaymentOptions(price, projectedTypical, projectedBadCase);
+            paymentOptions = computePaymentOptions(price, balance, totalIncome, totalEmi, projectedTypical, projectedBadCase);
             goalImpacts = computeGoalImpacts(ctx.goals(), price, balance, projectedTypical);
 
             boolean hasCash = balance.compareTo(price) >= 0;
             BigDecimal afterBadCase = projectedBadCase.subtract(price);
             boolean bufferPreserved = afterBadCase.compareTo(MIN_SAFETY_BUFFER) >= 0;
-            BigDecimal sixMonthEmi = computeEmi(price, 14.0, 6);
 
-            if (hasCash && bufferPreserved) {
+            PaymentOptionDto bestEmi = paymentOptions.stream()
+                    .filter(o -> "emi".equals(o.getOption()) && "affordable".equals(o.getVerdict()))
+                    .findFirst()
+                    .orElse(null);
+
+            if (!"EMI".equalsIgnoreCase(paymentMethod) && hasCash && bufferPreserved) {
                 candidateRec = "Buy Now";
-            } else if (totalIncome.compareTo(BigDecimal.ZERO) > 0 &&
-                    totalEmi.add(sixMonthEmi)
-                            .divide(totalIncome, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.40")) <= 0
-                    && projectedBadCase.subtract(sixMonthEmi).compareTo(MIN_SAFETY_BUFFER) >= 0) {
+            } else if (!"UPFRONT".equalsIgnoreCase(paymentMethod) && bestEmi != null) {
                 candidateRec = "EMI";
             } else if (projectedTypical.subtract(price).compareTo(MIN_SAFETY_BUFFER) >= 0) {
                 candidateRec = "Wait";
+                if (!hasCash) {
+                    BigDecimal shortfall = price.subtract(balance).setScale(0, RoundingMode.HALF_UP);
+                    reasons.add("Current balance (₹" + balance.setScale(0, RoundingMode.HALF_UP)
+                            + ") is ₹" + shortfall + " short for paying upfront.");
+                    triggeredRules.add("V5_CASH_ON_HAND");
+                    validatorStatus = "MODIFY";
+                }
             } else {
                 candidateRec = "Not Recommended";
             }
@@ -402,13 +410,14 @@ public class PurchaseService {
             }
 
             if ("EMI".equals(finalRec)) {
+                BigDecimal chosenEmi = bestEmi != null ? bestEmi.getMonthlyPayment() : computeEmi(price, 14.0, 6);
                 if (totalIncome.compareTo(BigDecimal.ZERO) <= 0
-                        || sixMonthEmi.divide(totalIncome, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.40")) > 0) {
+                        || chosenEmi.divide(totalIncome, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.40")) > 0) {
                     finalRec = "Wait";
                     validatorStatus = "MODIFY";
                     triggeredRules.add("V6_NEW_EMI_BURDEN");
                     reasons.add("Monthly EMI exceeds 40% of your monthly income.");
-                } else if (totalEmi.add(sixMonthEmi).divide(totalIncome, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.45")) > 0) {
+                } else if (totalEmi.add(chosenEmi).divide(totalIncome, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.45")) > 0) {
                     finalRec = "Wait";
                     validatorStatus = "MODIFY";
                     triggeredRules.add("V7_EXISTING_OBLIGATIONS");
@@ -432,6 +441,11 @@ public class PurchaseService {
             }
         }
 
+        PaymentOptionDto chosenEmiOpt = paymentOptions.stream()
+                .filter(o -> "emi".equals(o.getOption()) && "affordable".equals(o.getVerdict()))
+                .findFirst()
+                .orElse(null);
+
         String explanation;
         if ("Buy Now".equals(finalRec)) {
             explanation = "Recommendation: BUY NOW. After paying ₹" + price.setScale(0, RoundingMode.HALF_UP)
@@ -439,9 +453,11 @@ public class PurchaseService {
                     + projectedBadCase.subtract(price).setScale(0, RoundingMode.HALF_UP)
                     + ", comfortably exceeding your ₹10,000 safety threshold.";
         } else if ("EMI".equals(finalRec)) {
-            explanation = "Recommendation: EMI. Paying upfront stresses your liquidity, but a 6-month EMI of ~₹"
-                    + computeEmi(price, 14.0, 6).setScale(0, RoundingMode.HALF_UP)
-                    + " fits safely within your monthly income.";
+            int tenure = chosenEmiOpt != null && chosenEmiOpt.getTenureMonths() != null ? chosenEmiOpt.getTenureMonths() : 6;
+            BigDecimal emiAmt = chosenEmiOpt != null ? chosenEmiOpt.getMonthlyPayment() : computeEmi(price, 14.0, 6);
+            explanation = "Recommendation: EMI. Paying upfront exceeds your current cash or liquidity cushion, but a "
+                    + tenure + "-month EMI of ~₹" + emiAmt.setScale(0, RoundingMode.HALF_UP)
+                    + "/mo fits safely within your monthly income.";
         } else if ("Wait".equals(finalRec)) {
             explanation = "Recommendation: WAIT. " + (reasons.isEmpty()
                     ? "We recommend saving more before purchasing." : String.join(" ", reasons));
@@ -471,14 +487,27 @@ public class PurchaseService {
                 .build();
     }
 
-    private List<PaymentOptionDto> computePaymentOptions(BigDecimal price, BigDecimal typical, BigDecimal badCase) {
+    private List<PaymentOptionDto> computePaymentOptions(
+            BigDecimal price,
+            BigDecimal balance,
+            BigDecimal totalIncome,
+            BigDecimal totalEmi,
+            BigDecimal typical,
+            BigDecimal badCase) {
         List<PaymentOptionDto> options = new ArrayList<>();
 
         PaymentOptionDto buyNow = new PaymentOptionDto();
         buyNow.setOption("buy_now");
         BigDecimal buyAfterBad = badCase.subtract(price);
-        buyNow.setVerdict(buyAfterBad.compareTo(MIN_SAFETY_BUFFER) >= 0 ? "affordable"
-                : (typical.subtract(price).compareTo(MIN_SAFETY_BUFFER) >= 0 ? "risky" : "not_affordable"));
+        if (balance.compareTo(price) < 0) {
+            buyNow.setVerdict("insufficient_cash");
+        } else if (buyAfterBad.compareTo(MIN_SAFETY_BUFFER) >= 0) {
+            buyNow.setVerdict("affordable");
+        } else if (typical.subtract(price).compareTo(MIN_SAFETY_BUFFER) >= 0) {
+            buyNow.setVerdict("risky");
+        } else {
+            buyNow.setVerdict("not_affordable");
+        }
         buyNow.setMonthlyPayment(BigDecimal.ZERO);
         buyNow.setTotalCost(price.setScale(2, RoundingMode.HALF_UP));
         buyNow.setExtraCost(BigDecimal.ZERO);
@@ -495,6 +524,10 @@ public class PurchaseService {
             BigDecimal extraCost = totalCost.subtract(price).setScale(2, RoundingMode.HALF_UP);
             BigDecimal afterBad = badCase.subtract(emi).setScale(2, RoundingMode.HALF_UP);
 
+            boolean dtiOk = totalIncome.compareTo(BigDecimal.ZERO) > 0
+                    && emi.divide(totalIncome, 4, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.40")) <= 0
+                    && totalEmi.add(emi).divide(totalIncome, 4, RoundingMode.HALF_UP).compareTo(new BigDecimal("0.45")) <= 0;
+
             PaymentOptionDto opt = new PaymentOptionDto();
             opt.setOption("emi");
             opt.setTenureMonths(m);
@@ -503,8 +536,15 @@ public class PurchaseService {
             opt.setTotalCost(totalCost);
             opt.setExtraCost(extraCost);
             opt.setBalanceAfterBadCase(afterBad);
-            opt.setVerdict(afterBad.compareTo(MIN_SAFETY_BUFFER) >= 0 ? "affordable"
-                    : (typical.subtract(emi).compareTo(MIN_SAFETY_BUFFER) >= 0 ? "risky" : "not_affordable"));
+            if (!dtiOk) {
+                opt.setVerdict("high_dti");
+            } else if (afterBad.compareTo(MIN_SAFETY_BUFFER) >= 0) {
+                opt.setVerdict("affordable");
+            } else if (typical.subtract(emi).compareTo(MIN_SAFETY_BUFFER) >= 0) {
+                opt.setVerdict("risky");
+            } else {
+                opt.setVerdict("not_affordable");
+            }
             options.add(opt);
         }
         return options;

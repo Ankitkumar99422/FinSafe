@@ -358,6 +358,21 @@ def analyze_purchase(req: AnalyzeRequest) -> Dict[str, Any]:
     validation = decision_result["validation"]
     final_rec = decision_result["final_recommendation"] or "Not Recommended"
 
+    # Enforce Rule V5 (cash on hand) and V6/V7 (DTI ratio) on compared payment options
+    income_for_dti = float(forecast.get("expected_income") or req.monthlyIncome or 0.0)
+    existing_emi = float(req.monthlyEmi or 0.0)
+    for opt in candidate.get("options", []):
+        if opt.get("option") == "buy_now" and forecast["current_balance"] < float(price):
+            opt["verdict"] = "insufficient_cash"
+        elif opt.get("option") == "emi":
+            m_pay = float(opt.get("monthly_payment", 0.0))
+            if (
+                income_for_dti <= 0
+                or m_pay / income_for_dti > 0.40
+                or (existing_emi + m_pay) / income_for_dti > 0.45
+            ):
+                opt["verdict"] = "high_dti"
+
     # Build clear explanation from ML templates
     explanation = templates.explain_decision(
         {
