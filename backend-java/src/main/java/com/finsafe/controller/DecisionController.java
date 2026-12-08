@@ -5,9 +5,11 @@ import com.finsafe.entity.User;
 import com.finsafe.repository.DecisionRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -34,8 +36,12 @@ public class DecisionController {
     public ResponseEntity<Decision> getDecisionById(
             @PathVariable Long decisionId,
             @AuthenticationPrincipal User user) {
+        Long userId = (user != null) ? user.getId() : 1L;
         Decision decision = decisionRepository.findById(decisionId)
-                .orElseThrow(() -> new IllegalArgumentException("Decision not found with id: " + decisionId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Decision not found with id: " + decisionId));
+        if (!decision.getUserId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to view this decision");
+        }
         return ResponseEntity.ok(decision);
     }
 }

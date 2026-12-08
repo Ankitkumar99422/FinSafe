@@ -8,13 +8,15 @@ VALIDATOR_CONFIG = {
 }
 
 
-def validate(candidate):
+def validate(candidate, config=None):
     """
     Deterministic safety validator.
 
     Possible outcomes:
     PASS, MODIFY, REJECT
     """
+
+    cfg = {**VALIDATOR_CONFIG, **(config or {})}
 
     audit_trail = []
     reject = False
@@ -150,7 +152,7 @@ def validate(candidate):
         )
 
     # V4: Minimum safety balance
-    safety_reserve = VALIDATOR_CONFIG["min_safety_balance"]
+    safety_reserve = cfg["min_safety_balance"]
 
     if recommendation in ("Buy Now", "EMI"):
 
@@ -183,7 +185,7 @@ def validate(candidate):
     # V5: Cash available today
     if (
         recommendation == "Buy Now"
-        and VALIDATOR_CONFIG["require_cash_on_hand_for_buy_now"]
+        and cfg["require_cash_on_hand_for_buy_now"]
     ):
         if float(forecast["current_balance"]) < purchase_amount:
             modify = True
@@ -193,7 +195,7 @@ def validate(candidate):
             )
 
     # V6: EMI-to-income ratio
-    ratio_limit = VALIDATOR_CONFIG["max_emi_to_income_ratio"]
+    ratio_limit = cfg["max_emi_to_income_ratio"]
 
     if recommendation == "EMI" and ratio_limit is not None:
 
@@ -216,7 +218,7 @@ def validate(candidate):
 
     # V7: Existing EMI obligations
     total_ratio_limit = (
-        VALIDATOR_CONFIG["max_total_emi_to_income_ratio"]
+        cfg["max_total_emi_to_income_ratio"]
     )
 
     if recommendation == "EMI" and total_ratio_limit is not None:
@@ -252,7 +254,7 @@ def validate(candidate):
 
     # V8: Protected savings goals
     protected_priorities = (
-        VALIDATOR_CONFIG["protected_goal_priorities"]
+        cfg["protected_goal_priorities"]
     )
 
     for goal in candidate.get("goal_warnings", []):

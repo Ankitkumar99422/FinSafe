@@ -1,3 +1,4 @@
+from app.finance.decision_config import MIN_SAFETY_BALANCE
 from app.finance.affordability import check_affordability
 
 
@@ -26,7 +27,7 @@ def calculate_emi(principal, annual_rate, tenure_months):
     return emi
 
 
-def compare_payment_options(forecast, purchase_amount, emi_offers):
+def compare_payment_options(forecast, purchase_amount, emi_offers, safety_reserve=MIN_SAFETY_BALANCE):
     if purchase_amount <= 0:
         raise ValueError("Purchase amount must be positive.")
 
@@ -41,7 +42,7 @@ def compare_payment_options(forecast, purchase_amount, emi_offers):
     options = []
 
     # Buy now option
-    buy_result = check_affordability(forecast, purchase_amount)
+    buy_result = check_affordability(forecast, purchase_amount, safety_reserve=safety_reserve)
 
     options.append({
         "option": "buy_now",
@@ -69,7 +70,7 @@ def compare_payment_options(forecast, purchase_amount, emi_offers):
         # Calculate the total EMI obligation during the forecast.
         emi_outflow_in_horizon = emi * min(installments_in_horizon, tenure)
 
-        emi_result = check_affordability(forecast, emi_outflow_in_horizon)
+        emi_result = check_affordability(forecast, emi_outflow_in_horizon, safety_reserve=safety_reserve)
 
         options.append({
             "option": "emi",

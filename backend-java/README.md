@@ -52,7 +52,11 @@ Once started, the backend will be live on:
 | `POST` | `/api/auth/register` | Register new user and returns JWT token | ❌ Public |
 | `POST` | `/api/auth/login` | Login with email and password | ❌ Public |
 | `GET` | `/api/dashboard` | Returns balance, income, expenses, EMIs, goals, surplus | ✅ JWT (or demo user 1) |
-| `POST` | `/api/purchases/analyze` | Evaluates purchase with V1–V9 Safety Validator & AI | ✅ JWT (or demo user 1) |
+| `POST` | `/api/purchases/analyze` | Evaluates purchase via Python FastAPI AI Engine (or Java V1–V9 fallback) | ✅ JWT (or demo user 1) |
+| `POST` | `/api/purchases/ask` | Conversational financial assistant (balance, bills, goals, purchases) | ✅ JWT (or demo user 1) |
+| `GET` / `POST` / `PUT` / `DELETE` | `/api/goals` | Full CRUD for protected savings goals | ✅ JWT (or demo user 1) |
+| `GET` / `POST` / `DELETE` | `/api/expenses` | Track and manage daily expenses | ✅ JWT (or demo user 1) |
+| `GET` | `/api/decisions` | List decision audit history or inspect by ID | ✅ JWT (or demo user 1) |
 
 ---
 

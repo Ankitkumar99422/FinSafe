@@ -1,12 +1,26 @@
 from app.finance.affordability import check_affordability
 from app.finance.payment_options import compare_payment_options
 from app.finance.goal_impact import calculate_goal_impact
-from app.finance.decision_config import EMI_CHOICE_RULE
+from app.finance.decision_config import EMI_CHOICE_RULE, MIN_SAFETY_BALANCE
 from app.validator.safety_validator import validate
 
 
-def make_decision(forecast, purchase_amount, emi_offers, goals, today):
-    comparison = compare_payment_options(forecast, purchase_amount, emi_offers)
+def make_decision(
+    forecast,
+    purchase_amount,
+    emi_offers,
+    goals,
+    today,
+    safety_reserve=MIN_SAFETY_BALANCE,
+    validator_config=None,
+    existing_monthly_emi=0.0,
+):
+    comparison = compare_payment_options(
+        forecast,
+        purchase_amount,
+        emi_offers,
+        safety_reserve=safety_reserve,
+    )
     options = comparison["options"]
     buy_now = options[0]
 
@@ -46,7 +60,7 @@ def make_decision(forecast, purchase_amount, emi_offers, goals, today):
         if goal["status"] in ("delayed_by_purchase", "already_off_track")
     ]
 
-    affordability = check_affordability(forecast, purchase_amount)
+    affordability = check_affordability(forecast, purchase_amount, safety_reserve=safety_reserve)
 
     chosen_option = None
     if chosen is not None:
@@ -61,13 +75,15 @@ def make_decision(forecast, purchase_amount, emi_offers, goals, today):
         "chosen_option": chosen_option,
         "options": options,
         "goal_warnings": goal_warnings,
+        "goal_impacts": goal_impacts,
         "affordability": affordability,
         "max_safe_purchase": affordability["max_safe_purchase"],
         "forecast_status": forecast["forecast_status"],
         "uncertain_items": forecast["uncertain_items"],
+        "existing_monthly_emi": float(existing_monthly_emi),
     }
 
-    validation = validate(candidate)
+    validation = validate(candidate, config=validator_config)
 
     return {
         "candidate": candidate,

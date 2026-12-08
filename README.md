@@ -5,7 +5,7 @@
 [![Swagger UI](https://img.shields.io/badge/API%20Docs-Swagger%20UI-85EA2D?logo=swagger)](https://finsafe-2p04.onrender.com/swagger-ui/index.html)
 [![Database](https://img.shields.io/badge/Database-Supabase%20PostgreSQL-3ECF8E?logo=supabase)](#technology-stack)
 
-> **FinSafe** is a personal finance decision-support system built with **Next.js**, **Java Spring Boot**, **Supabase PostgreSQL**, and **Python ML/LangGraph** modules. It evaluates whether a planned purchase is financially sustainable *before* you commit to it — combining live financial profiling, stress-tested cash-flow checks, deterministic safety rules, and clear purchase verdicts.
+> **FinSafe** is a full-stack personal finance decision-support system built with **Next.js**, **Java Spring Boot**, **Python FastAPI ML/LangGraph**, and **Supabase PostgreSQL**. It evaluates whether a planned purchase is financially sustainable *before* you commit to it — combining live financial profiling, NLP intent detection, stress-tested cash-flow forecasting, deterministic V1–V9 safety validation, and clear purchase verdicts.
 
 ---
 
@@ -24,7 +24,7 @@
 
 Most people evaluate purchase affordability looking only at their current bank balance. This overlooks upcoming bills, existing EMIs, emergency reserves, and protected savings goals — turning seemingly safe purchases into financial strain.
 
-**Core Promise:** FinSafe helps users make informed purchasing decisions by delivering transparent verdicts (**Buy Now**, **EMI**, **Wait**, or **Not Recommended**) backed by adverse-month stress testing, minimum safety buffers, and persisted audit trails.
+**Core Promise:** FinSafe helps users make informed purchasing decisions by delivering transparent verdicts (**Buy Now**, **EMI**, **Wait**, or **Not Recommended**) backed by adverse-month stress testing, minimum safety buffers, goal-delay checks, and persisted audit trails.
 
 ---
 
@@ -35,44 +35,41 @@ Most people evaluate purchase affordability looking only at their current bank b
   - 1-click demo persona logins on `/login` (`Aarav Sharma`, `Priya Patel`, `Rahul Verma`) synced with seeded Supabase profiles.
   - Onboarding flow to capture age, occupation, employment status, monthly income, bank balance, expenses, EMIs, and savings goals via `/api/financial-profile`.
 - **📊 Interactive Financial Dashboard (`/dashboard`)**:
-  - Syncs live financial summaries from `/api/dashboard` and visualizes cash flow, spending breakdown, and goal progress using **Recharts**.
-- **🔍 Purchase Analyzer & Safety Validator (`POST /api/purchases/analyze`)**:
-  - Evaluates purchases against liquid balance, 30-day expenses, 25% adverse-case expense stress buffer, ₹10,000 minimum safety reserve, and total Debt-to-Income (DTI) ratio.
-  - Persists every decision, triggered rule, and explanation to the Supabase `decisions` audit table.
-- **🎯 Goals & Decision History (`/api/goals`, `/api/decisions`)**:
-  - Create and view user savings goals and retrieve historical purchase decision records.
-- **📘 Swagger UI / OpenAPI 3 Docs**:
-  - Full interactive API testing with JWT `BearerAuth` support configured in `OpenApiConfig.java`.
-- **🤖 Python ML & LangGraph Prototype (`ai-service-python/`)**:
-  - Offline/open-source Scikit-learn NLP intent classifier (`TfidfVectorizer` + `LogisticRegression` in `train_intent.py`), rupee amount parser (`intent_model.py`), financial calculators, and LangGraph agent workflow (`workflow.py`).
+  - Live sync from `/api/dashboard`, `/api/decisions`, `/api/expenses`, and `/api/goals`.
+  - Dynamic **Recharts** spending allocation donut chart and financial health score gauge.
+  - Interactive topbar search, live safety alerts popover, profile dropdown menu, and V1–V9 Help guide modal.
+- **🔍 Purchase Analyzer & AI Advisor (`POST /api/purchases/analyze`, `POST /api/purchases/ask`)**:
+  - Evaluates purchases through Java Spring Boot -> Python FastAPI ML engine (with resilient Java V1–V9 safety fallback when Python AI service is offline).
+  - Compares Buy Now vs 3/6/12-month EMIs, checks impact on savings goals, runs V1–V9 Safety Validator rules, and persists every decision audit to Supabase `decisions`.
+- **🎯 Goals CRUD & Expense Tracking (`/api/goals`, `/api/expenses`, `/api/decisions`)**:
+  - Full goal creation, savings progress updates (`PUT /api/goals/{goalId}`), and deletion (`DELETE /api/goals/{goalId}`).
+  - Log daily expenses (`POST /api/expenses`), view tracked expenses, delete expenses (`DELETE /api/expenses/{expenseId}`), and inspect Decision Audit History (`#history`).
+- **📘 API Documentation (`/swagger-ui/index.html` & FastAPI `/docs`)**:
+  - Interactive Swagger UI on Spring Boot (`OpenApiConfig.java`) and automatic FastAPI OpenAPI docs (`/docs` on port `8000`).
+- **🤖 Python FastAPI AI & ML Microservice (`ai-service-python/`)**:
+  - Scikit-learn TF-IDF + LogisticRegression NLP intent classifier (`intent_model.joblib`), XGBoost / baseline daily cash-flow forecasting pipeline, LangGraph conversational agent (`workflow.py`), and deterministic V1–V9 validator (`safety_validator.py`) served via FastAPI (`app/main.py`).
 
 ---
 
-## 🏗️ System Architecture & Current Data Flow
+## 🏗️ System Architecture & Data Flow
 
 ```
 [ Next.js Frontend (Vercel) ]
         │  NEXT_PUBLIC_API_URL (REST + JWT Bearer Token)
         ▼
-[ Java Spring Boot Core Backend (Render / Docker) ]
+[ Java Spring Boot Core Backend (Render / Port 8080) ]
    ├── Spring Security 6 + Stateless JWT Auth
-   ├── Spring Data JPA / Hibernate (8 Entities)
-   ├── Swagger UI / OpenAPI 3 (/swagger-ui/index.html)
-   └── PurchaseService (Stress-Test Math & Safety Rules)
-        │
-        ▼ (JDBC SSL Pooler)
-[ Supabase Cloud PostgreSQL (ap-northeast-1) ]
-
-[ Python AI / Finance Modules (ai-service-python/) ]   ◄── Standalone ML & LangGraph
-   ├── Scikit-learn Intent Classifier (train_intent.py)      modules (FastAPI integration
-   ├── LangGraph State Machine (workflow.py)                 and Java wiring in progress)
-   └── Cashflow, Affordability, Goal Impact & Templates
+   ├── Spring Data JPA / Hibernate (8 Entities -> Supabase)
+   ├── CRUD Controllers (Goals, Expenses, Decisions, Profile, Dashboard)
+   └── PurchaseService ──► (with resilient Java V1-V9 fallback)
+        │                          │
+        ▼ (JDBC SSL Pooler)        ▼ HTTP JSON (AI_SERVICE_URL, default :8000)
+[ Supabase Cloud PostgreSQL ]   [ Python FastAPI AI Engine (Port 8000) ]
+                                   ├── Scikit-learn NLP Intent Classifier
+                                   ├── XGBoost + Recurring Cash-Flow Forecaster
+                                   ├── LangGraph Agent & Payment/Goal Calculators
+                                   └── Deterministic V1–V9 Safety Validator
 ```
-
-### Current End-to-End Flow:
-1. **Register / Login**: Frontend sends credentials to `/api/auth/register` or `/api/auth/login`. Spring Boot hashes passwords with BCrypt, persists users & default accounts in Supabase, and issues a JWT.
-2. **Profile & Dashboard**: Frontend fetches `/api/dashboard` (or saves onboarding via `POST /api/financial-profile`) using `API_BASE_URL` (`frontend/lib/api.ts`).
-3. **Purchase Analysis**: `POST /api/purchases/analyze` loads the user's balance, active incomes, last 30 days of expenses, active EMIs, and goals from Supabase, computes typical vs. 25% bad-case projected balances and max safe purchase, runs safety checks, and saves the audit log to `decisions`.
 
 ---
 
@@ -80,32 +77,40 @@ Most people evaluate purchase affordability looking only at their current bank b
 
 | Layer | Technology | Details |
 | :--- | :--- | :--- |
-| **Frontend** | **Next.js `16.4.6` (React `19.3.0`, TypeScript `^5`)** | App Router (`/`, `/login`, `/register`, `/onboarding`, `/dashboard`), Webpack production build (`next build --webpack`) |
-| **Styling & Charts** | **Tailwind CSS `4.3.3` + Lucide React + Recharts `^3.10.1`** | Responsive FinTech UI and interactive financial charts |
-| **Core Backend** | **Java 17+ (JDK 24 compatible) + Spring Boot `3.3.4`** | Pure POJO/builder entities (Lombok-free), Spring Security, JWT (`jjwt 0.12.6`), REST APIs |
-| **API Documentation** | **SpringDoc OpenAPI `2.6.0`** | Interactive Swagger UI at `/swagger-ui/index.html` |
-| **Data Access** | **Spring Data JPA / Hibernate** | 8 relational entities mapped to PostgreSQL |
+| **Frontend** | **Next.js `16.4.6` (React `19.3.0`, TypeScript `^5`)** | App Router (`/`, `/login`, `/register`, `/onboarding`, `/dashboard`), Webpack production build |
+| **Styling & Charts** | **Tailwind CSS `4.3.3` + Lucide React + Recharts `^3.10.1`** | Responsive FinTech UI and dynamic Recharts donut & health gauge |
+| **Core Backend** | **Java 17+ (JDK 24 compatible) + Spring Boot `3.3.4`** | Pure POJO/builder entities, Spring Security, JWT (`jjwt 0.12.6`), REST APIs |
+| **AI Microservice** | **Python + FastAPI + Uvicorn + Pydantic** | Serves NLP intent (`/api/v1/intent`), analysis (`/api/v1/analyze`), and chat (`/api/v1/chat`) |
+| **ML & Agents** | **Scikit-learn + XGBoost + LangGraph + Pandas + NumPy** | Open-source intent classifier, daily cash-flow forecasting, goal impact, and templates |
+| **API Documentation** | **SpringDoc OpenAPI `2.6.0` + FastAPI OpenAPI** | Swagger UI at `/swagger-ui/index.html` and `/docs` |
 | **Database** | **Supabase (PostgreSQL)** | `NUMERIC(14, 2)` financial precision, `JSONB` rule audit fields |
-| **AI / ML Modules** | **Python + Scikit-learn + Pandas + NumPy + LangGraph** | Open-source zero-cost NLP intent classifier & LangGraph workflow |
 | **Hosting** | **Vercel + Render (Docker) + Supabase** | Continuous deployment from `main` branch |
 
 ---
 
 ## 📡 Backend REST API Endpoints
 
+### Java Spring Boot Core API (`:8080`)
 | Method | Endpoint | Description | Auth Required |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | Root backend status & documentation links | Public |
-| `GET` | `/api/health` | Backend & Supabase connectivity health check | Public |
-| `POST` | `/api/auth/register` | Register a new user, create default account, return JWT | Public |
-| `POST` | `/api/auth/login` | Authenticate user and return JWT | Public |
+| `GET` | `/` & `/api/health` | Backend status & Supabase connectivity health check | Public |
+| `POST` | `/api/auth/register` & `/api/auth/login` | Register or authenticate user and return JWT | Public |
 | `GET` | `/api/dashboard` | Current authenticated user's financial summary | JWT Bearer |
 | `GET` | `/api/dashboard/user/{userId}` | Fetch dashboard summary by user ID (demo inspection) | Public |
-| `GET` / `POST` | `/api/financial-profile` | Retrieve or save onboarding financial profile & goals | JWT Bearer |
-| `POST` | `/api/purchases/analyze` | Run purchase stress-test, safety checks, and persist decision | JWT Bearer |
-| `GET` | `/api/decisions` | List user's purchase decision history | JWT Bearer |
-| `GET` | `/api/decisions/{decisionId}` | Get details for a specific decision | JWT Bearer |
-| `GET` / `POST` | `/api/goals` | List or create user savings goals | JWT Bearer |
+| `GET` / `POST` | `/api/financial-profile` | Retrieve or update complete financial profile & baseline figures | JWT Bearer |
+| `POST` | `/api/purchases/analyze` | Evaluate purchase via Python AI Engine / Java V1–V9 fallback & save audit | JWT Bearer |
+| `POST` | `/api/purchases/ask` | Ask natural-language questions (balance, EMIs, goals, purchases) | JWT Bearer |
+| `GET` / `GET /{id}` | `/api/decisions` | List decision history or inspect a single owned decision audit | JWT Bearer |
+| `GET` / `POST` / `PUT /{id}` / `DELETE /{id}` | `/api/goals` | Full CRUD for savings goals and saved progress | JWT Bearer |
+| `GET` / `POST` / `DELETE /{id}` | `/api/expenses` | Track, list, and delete individual expenses | JWT Bearer |
+
+### Python FastAPI AI Engine (`:8000`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | AI engine status, loaded models (`intent_model.joblib`, XGBoost), V1–V9 rules |
+| `POST` | `/api/v1/intent` | Classify query intent + extract item and INR amount |
+| `POST` | `/api/v1/analyze` | Run cash-flow forecast, payment comparison, goal impact, and V1–V9 validator |
+| `POST` | `/api/v1/chat` | Conversational LangGraph & profile assistant routing |
 
 ---
 
@@ -113,17 +118,17 @@ Most people evaluate purchase affordability looking only at their current bank b
 
 **Status Precedence:** `REJECT` > `MODIFY` > `PASS`
 
-| Rule | Description | Status in Current Codebase |
-| :--- | :--- | :--- |
-| **V1 — Input Sanity** | Rejects non-positive purchase prices (`<= 0`) | ✅ Enforced in `PurchaseService.java` (`REJECT`) |
-| **V2 — Affordability** | Compares purchase amount against computed maximum safe purchase | 📋 Computed (`maxSafePurchase`) & planned in validator spec |
-| **V3 — Forecast Uncertainty** | Checks volatility / history sufficiency in projected cash-flow | 📋 Handled in `ai-service-python` forecast checks |
-| **V4 — Safety Buffer** | Ensures post-purchase bad-case balance (`expenses × 1.25`) stays $\ge$ ₹10,000 | ✅ Enforced in `PurchaseService.java` (`MODIFY` to `Wait`) |
-| **V5 — Cash on Hand** | Verifies current liquid balance covers upfront cash purchase | ✅ Enforced in `PurchaseService.java` (`MODIFY` to `Wait`) |
-| **V6 — New EMI Burden** | Evaluates proposed 6-month EMI affordability ($\le$ 40% DTI candidate check) | ✅ Checked in `PurchaseService.java` |
-| **V7 — Existing Obligations** | Blocks EMI recommendations if total EMIs + new EMI exceed 45% of income | ✅ Enforced in `PurchaseService.java` (`MODIFY` to `Wait`) |
-| **V8 — Goal Protection** | Evaluates delays to high-priority savings goals | 📋 Implemented in `ai-service-python/app/finance/goal_impact.py` |
-| **V9 — Audit Log** | Persists candidate vs. final verdict, triggered rules, and reasons | ✅ Saved to Supabase `decisions` table |
+| Rule | Description |
+| :--- | :--- |
+| **V1 — Input Sanity** | Rejects missing/invalid inputs or non-positive purchase prices (`<= 0`) |
+| **V2 — Payment Affordability** | Compares purchase cost against computed maximum safe purchase & chosen option verdict |
+| **V3 — Forecast Uncertainty** | Flags overdue/pending recurring events (`uncertain` forecast) before approving spend |
+| **V4 — Safety Buffer** | Ensures post-purchase bad-case balance stays $\ge$ ₹10,000 minimum safety reserve |
+| **V5 — Cash on Hand** | Verifies current liquid balance covers upfront `Buy Now` purchase |
+| **V6 — New EMI Burden** | Ensures single new EMI stays $\le$ 40% of monthly income |
+| **V7 — Existing Obligations** | Blocks EMI recommendations if total EMIs + new EMI exceed 45% of monthly income |
+| **V8 — Goal Protection** | Prevents purchases that delay `HIGH`-priority protected savings goals |
+| **V9 — Audit Log** | Persists candidate vs. final verdict, triggered rules, and explanations |
 
 ---
 
@@ -137,7 +142,7 @@ FinSafe/
 │   │   ├── login/page.tsx                 # Login + 1-click demo personas
 │   │   ├── register/page.tsx              # Registration -> /api/auth/register
 │   │   ├── onboarding/page.tsx            # Profile & goals -> /api/financial-profile
-│   │   ├── dashboard/page.tsx             # Dashboard, Recharts & purchase advisor
+│   │   ├── dashboard/page.tsx             # Dashboard, Recharts, AI Analyzer, History & CRUD modals
 │   │   └── globals.css                    # Tailwind CSS v4 design system
 │   ├── lib/api.ts                         # Centralized API_BASE_URL (NEXT_PUBLIC_API_URL)
 │   └── package.json                       # Webpack build script (next build --webpack)
@@ -145,7 +150,7 @@ FinSafe/
 ├── backend-java/                          # Spring Boot 3.3.4 Core Backend (Render)
 │   ├── src/main/java/com/finsafe/
 │   │   ├── config/                        # SecurityConfig, JwtAuthenticationFilter, JwtTokenProvider, CorsConfig, OpenApiConfig
-│   │   ├── controller/                    # Root, Health, Auth, Dashboard, FinancialProfile, Purchase, Decision, Goal
+│   │   ├── controller/                    # Root, Health, Auth, Dashboard, FinancialProfile, Purchase, Decision, Goal, Expense
 │   │   ├── dto/                           # AuthDtos, DashboardResponse, FinancialProfileDtos, PurchaseDtos
 │   │   ├── entity/                        # User, Account, Income, Expense, RecurringBill, Emi, Goal, Decision
 │   │   ├── repository/                    # Spring Data JPA repositories
@@ -154,12 +159,17 @@ FinSafe/
 │   ├── pom.xml
 │   └── README.md
 │
-├── ai-service-python/                     # Python ML & LangGraph Modules (Yashika)
+├── ai-service-python/                     # Python FastAPI & ML Microservice
 │   ├── app/
-│   │   ├── model/                         # intent_data.csv, train_intent.py, intent_model.py, state.py, workflow.py
+│   │   ├── main.py                        # FastAPI HTTP service (/health, /api/v1/intent, /analyze, /chat)
+│   │   ├── model/                         # intent_data.csv, train_intent.py, intent_model.py, intent_model.joblib, state.py, workflow.py
+│   │   ├── forecasting/                   # config.py, recurring.py, xgboost_model.py
 │   │   ├── finance/                       # affordability.py, cashflow.py, data_tools.py, decision.py, goal_impact.py, payment_options.py, recurring.py
 │   │   ├── explanation/                   # templates.py
-│   │   └── validator/                     # placeholder_validator.py
+│   │   └── validator/                     # safety_validator.py, placeholder_validator.py
+│   ├── models/xgboost_metrics.json
+│   ├── Dockerfile
+│   ├── test_api.py
 │   └── requirements.txt
 │
 ├── database/                              # Supabase PostgreSQL Assets
@@ -177,16 +187,25 @@ FinSafe/
 
 ## 🚀 Local Setup & Running Instructions
 
-### 1. Backend (`backend-java`)
+### 1. Python AI Service (`ai-service-python`)
+```bash
+cd ai-service-python
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+AI Microservice runs at **`http://localhost:8000`** (FastAPI Docs at **`http://localhost:8000/docs`**).
+
+### 2. Core Java Backend (`backend-java`)
 Requires **Java 17+** and **Maven** (or IntelliJ IDEA).
 ```bash
 cd backend-java
-# Configure database password via env var or application.properties
 mvn spring-boot:run
 ```
-Backend runs at **`http://localhost:8080`** (Swagger UI at **`http://localhost:8080/swagger-ui/index.html`**).
+Backend runs at **`http://localhost:8080`** (Swagger UI at **`http://localhost:8080/swagger-ui/index.html`**) and connects automatically to Python AI at `AI_SERVICE_URL` (`http://localhost:8000`).
 
-### 2. Frontend (`frontend`)
+### 3. Frontend (`frontend`)
 Requires **Node.js 20+**.
 ```bash
 cd frontend
@@ -194,14 +213,6 @@ npm install
 npm run dev
 ```
 Frontend runs at **`http://localhost:3000`**. By default, `frontend/lib/api.ts` targets `http://localhost:8080` locally unless `NEXT_PUBLIC_API_URL` is set (configured to `https://finsafe-2p04.onrender.com` on Vercel).
-
-### 3. Python AI Model Training (`ai-service-python`)
-```bash
-cd ai-service-python
-pip install -r requirements.txt
-python -m app.model.train_intent
-```
-Trains the TF-IDF + Logistic Regression intent classifier on `intent_data.csv`, prints evaluation metrics, and exports `app/model/intent_model.joblib`.
 
 ---
 

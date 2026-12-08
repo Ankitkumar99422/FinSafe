@@ -1,8 +1,12 @@
-# AI / ML & Financial Engine dependencies (FinSafe ai-service-python)
-# FastAPI / Pydantic entries belong to the service owner and can be added alongside these.
+# AI / ML & FastAPI Microservice dependencies (FinSafe ai-service-python)
 numpy>=2.0
 pandas>=2.0
 scikit-learn>=1.3
 joblib>=1.3
 xgboost>=2.0
 langgraph>=1.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.0
+httpx>=0.27
+pytest>=8.0

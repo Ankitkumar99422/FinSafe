@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
@@ -36,7 +35,12 @@ import {
   Menu,
   X,
   LogOut,
+  Plus,
+  Trash2,
+  Bot,
+  AlertTriangle,
 } from "lucide-react";
+import { PieChart, Pie, Cell, Tooltip } from "recharts";
 import { API_BASE_URL } from "@/lib/api";
 
 // TYPES
@@ -64,11 +68,6 @@ type OnboardingData = {
   targetTimeline?: string;
 };
 
-type GoalItem = {
-  name: string;
-  image: string;
-};
-
 type GoalDetail = {
   id?: number;
   name: string;
@@ -79,10 +78,32 @@ type GoalDetail = {
   status?: string;
 };
 
+type PaymentOption = {
+  option: string;
+  verdict: string;
+  tenureMonths?: number;
+  annualRatePercent?: number;
+  monthlyPayment: number;
+  totalCost: number;
+  extraCost: number;
+  balanceAfterBadCase: number;
+};
+
+type GoalImpact = {
+  goalName: string;
+  priority: string;
+  status: string;
+  remainingNeed?: number;
+  extraMonthlyNeeded?: number;
+  extensionDaysNeeded?: number | null;
+};
+
 type AnalyzeResult = {
   decisionId?: number;
   item: string;
   price: number;
+  intent?: string;
+  confidence?: number;
   finalRecommendation: string;
   candidateRecommendation?: string;
   validatorStatus: string;
@@ -90,10 +111,49 @@ type AnalyzeResult = {
   projectedBalanceTypical?: number;
   projectedBalanceBadCase?: number;
   maxSafePurchase?: number;
+  forecastMethod?: string;
+  analysisSource?: string;
   triggeredRules?: string[];
   reasons?: string[];
+  paymentOptions?: PaymentOption[];
+  goalImpacts?: GoalImpact[];
   explanation: string;
   isLocalPreview?: boolean;
+};
+
+type ChatAssistantResult = {
+  intent: string;
+  confidence: number;
+  amount?: number | null;
+  answer: string;
+  engine?: string;
+  decision?: AnalyzeResult | null;
+};
+
+type DecisionRecord = {
+  id: number;
+  itemName: string;
+  purchaseAmount: number;
+  paymentMethod: string;
+  candidateRecommendation: string;
+  finalRecommendation: string;
+  validatorStatus: string;
+  balanceBeforePurchase: number;
+  projectedBalanceTypical?: number;
+  projectedBalanceBadCase?: number;
+  maxSafePurchase?: number;
+  triggeredRules?: string;
+  decisionReasons?: string;
+  explanationText?: string;
+  createdAt?: string;
+};
+
+type ExpenseRecord = {
+  id?: number;
+  category: string;
+  amount: number;
+  description?: string;
+  expenseDate: string;
 };
 
 const navigation = [
@@ -110,6 +170,12 @@ const suggestions = [
   { name: "Phone", sample: "Phone worth 25,000", icon: Smartphone },
   { name: "Vacation", sample: "Vacation worth 40,000", icon: Plane },
   { name: "Bike", sample: "Bike worth 1,20,000", icon: Bike },
+];
+
+const assistantPrompts = [
+  "What is my balance?",
+  "Upcoming EMIs and bills?",
+  "How will 50,000 purchase affect my goals?",
 ];
 
 const goalImages: Record<string, string> = {
@@ -130,6 +196,18 @@ const goalImages: Record<string, string> = {
   Other:
     "https://images.unsplash.com/photo-1481627834876-b7833e8f5570?w=300",
 };
+
+const VALIDATOR_RULES_GUIDE = [
+  { code: "V1", title: "Input Sanity", desc: "Rejects missing or non-positive purchase amounts." },
+  { code: "V2", title: "Payment Affordability", desc: "Blocks Buy Now above calculated max safe capacity." },
+  { code: "V3", title: "Forecast Uncertainty", desc: "Flags delayed salary or missing rent history before recommending spend." },
+  { code: "V4", title: "Safety Buffer", desc: "Protects your ₹10,000 minimum emergency cash reserve under 25% stress." },
+  { code: "V5", title: "Cash on Hand", desc: "Requires liquid bank balance to cover upfront Buy Now purchases." },
+  { code: "V6", title: "New EMI Burden", desc: "Keeps single new EMI affordable relative to monthly income (<= 40%)." },
+  { code: "V7", title: "Existing Obligations", desc: "Caps total EMIs + new EMI at <= 45% of monthly income." },
+  { code: "V8", title: "Goal Protection", desc: "Prevents HIGH-priority savings goals from being delayed by purchases." },
+  { code: "V9", title: "Audit Trail", desc: "Persists candidate verdict, final verdict, and rules to Supabase." },
+];
 
 // HELPERS
 
@@ -160,6 +238,16 @@ function getGoalImage(goal: string) {
   );
 }
 
+function parseJsonStringArray(raw?: string): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 function parsePurchaseInput(raw: string): { item: string; price: number } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -179,8 +267,8 @@ function parsePurchaseInput(raw: string): { item: string; price: number } | null
 
   const cleanedItem = trimmed
     .replace(match[0], " ")
-    .replace(/\b(worth|for|of|costing|around|about|rs\.?|inr)\b/gi, " ")
-    .replace(/[₹]/g, " ")
+    .replace(/\b(worth|for|of|costing|around|about|rs\.?|inr|can|i|buy|purchase)\b/gi, " ")
+    .replace(/[₹?!.,]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -206,12 +294,12 @@ function computeDemoFallbackAnalysis(
 
   const hasCash = balance >= price;
   const bufferPreserved = projectedBadCase - price >= minSafetyBuffer;
-  const sixMonthEmi = price / 6;
+  const sixMonthEmi = Math.round((price * 1.041) / 6);
 
   let candidate = "Not Recommended";
   if (hasCash && bufferPreserved) {
     candidate = "Buy Now";
-  } else if (income > 0 && (emi + sixMonthEmi) / income <= 0.4) {
+  } else if (income > 0 && (emi + sixMonthEmi) / income <= 0.4 && projectedBadCase - sixMonthEmi >= minSafetyBuffer) {
     candidate = "EMI";
   } else if (projectedTypical - price >= minSafetyBuffer) {
     candidate = "Wait";
@@ -252,9 +340,32 @@ function computeDemoFallbackAnalysis(
     explanation = "Recommendation: NOT RECOMMENDED. This purchase exceeds your safe financial capacity and risks a monthly deficit.";
   }
 
+  const paymentOptions: PaymentOption[] = [
+    {
+      option: "buy_now",
+      verdict: bufferPreserved ? "affordable" : projectedTypical - price >= minSafetyBuffer ? "risky" : "not_affordable",
+      monthlyPayment: 0,
+      totalCost: price,
+      extraCost: 0,
+      balanceAfterBadCase: projectedBadCase - price,
+    },
+    {
+      option: "emi",
+      tenureMonths: 6,
+      annualRatePercent: 14,
+      monthlyPayment: sixMonthEmi,
+      totalCost: sixMonthEmi * 6,
+      extraCost: Math.max(0, sixMonthEmi * 6 - price),
+      balanceAfterBadCase: projectedBadCase - sixMonthEmi,
+      verdict: projectedBadCase - sixMonthEmi >= minSafetyBuffer ? "affordable" : "not_affordable",
+    },
+  ];
+
   return {
     item,
     price,
+    intent: "check_purchase",
+    confidence: 0.92,
     finalRecommendation: finalRec,
     candidateRecommendation: candidate,
     validatorStatus,
@@ -262,8 +373,12 @@ function computeDemoFallbackAnalysis(
     projectedBalanceTypical: projectedTypical,
     projectedBalanceBadCase: projectedBadCase,
     maxSafePurchase,
+    forecastMethod: "demo_profile_stress_25pct",
+    analysisSource: "DEMO_PREVIEW",
     triggeredRules,
     reasons,
+    paymentOptions,
+    goalImpacts: [],
     explanation,
     isLocalPreview: true,
   };
@@ -274,18 +389,28 @@ function computeDemoFallbackAnalysis(
 export default function Dashboard() {
   const router = useRouter();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const notificationMenuRef = useRef<HTMLDivElement | null>(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [purchase, setPurchase] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"AUTO" | "UPFRONT" | "EMI">("AUTO");
+  const [analyzerMode, setAnalyzerMode] = useState<"analyze" | "ask">("analyze");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeResult, setAnalyzeResult] = useState<AnalyzeResult | null>(null);
+  const [chatResult, setChatResult] = useState<ChatAssistantResult | null>(null);
   const [analyzeError, setAnalyzeError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showBalance, setShowBalance] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [user, setUser] = useState<UserData>({});
   const [onboarding, setOnboarding] = useState<OnboardingData>({});
   const [isLoaded, setIsLoaded] = useState(false);
+
+  const [decisionsHistory, setDecisionsHistory] = useState<DecisionRecord[]>([]);
+  const [expensesList, setExpensesList] = useState<ExpenseRecord[]>([]);
+  const [selectedDecision, setSelectedDecision] = useState<DecisionRecord | null>(null);
 
   const [goalsModalOpen, setGoalsModalOpen] = useState(false);
   const [detailedGoals, setDetailedGoals] = useState<GoalDetail[]>([]);
@@ -297,6 +422,16 @@ export default function Dashboard() {
   const [newGoalPriority, setNewGoalPriority] = useState("HIGH");
   const [goalSaving, setGoalSaving] = useState(false);
   const [goalError, setGoalError] = useState("");
+
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseCategory, setExpenseCategory] = useState("Groceries");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseDesc, setExpenseDesc] = useState("");
+  const [expenseDate, setExpenseDate] = useState("");
+  const [expenseSaving, setExpenseSaving] = useState(false);
+  const [expenseError, setExpenseError] = useState("");
+
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -314,17 +449,82 @@ export default function Dashboard() {
     monthlyEmi: "",
   });
 
+  async function syncBackendCollections(token: string) {
+    try {
+      const [dashRes, decRes, expRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/dashboard`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/decisions`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE_URL}/api/expenses`, { headers: { Authorization: `Bearer ${token}` } }),
+      ]);
+
+      if (dashRes.ok) {
+        const dashData = await dashRes.json();
+        setUser((prev) => ({
+          ...prev,
+          name: dashData.fullName || prev?.name,
+          email: dashData.email || prev?.email,
+        }));
+        const syncedGoals: GoalDetail[] = Array.isArray(dashData.goals)
+          ? dashData.goals.map((g: any) => ({
+              id: g.id,
+              name: g.name,
+              targetAmount: Number(g.targetAmount) || 0,
+              savedAmount: Number(g.savedAmount) || 0,
+              priority: g.priority || "HIGH",
+              targetDate: g.targetDate || "",
+              status: "IN_PROGRESS",
+            }))
+          : [];
+        if (syncedGoals.length > 0) {
+          setDetailedGoals(syncedGoals);
+        }
+        const summedTarget = syncedGoals.reduce((sum, g) => sum + g.targetAmount, 0);
+        setOnboarding((prev) => ({
+          ...prev,
+          finances: {
+            monthlyIncome: dashData.monthlyIncome,
+            currentBalance: dashData.currentBalance,
+            monthlyExpenses: dashData.monthlyExpenses,
+            monthlyEmi: dashData.monthlyEmi,
+          },
+          goals: syncedGoals.length > 0 ? syncedGoals.map((g) => g.name) : prev?.goals || [],
+          targetAmount: summedTarget > 0 ? summedTarget : prev?.targetAmount,
+        }));
+      }
+
+      if (decRes.ok) {
+        const decData = await decRes.json();
+        if (Array.isArray(decData)) {
+          setDecisionsHistory(decData);
+        }
+      }
+
+      if (expRes.ok) {
+        const expData = await expRes.json();
+        if (Array.isArray(expData)) {
+          setExpensesList(expData);
+        }
+      }
+    } catch (err) {
+      console.warn("Live backend sync error:", err);
+    }
+  }
+
   // LOAD SAVED USER DATA
 
   useEffect(() => {
+    setExpenseDate(new Date().toISOString().split("T")[0]);
     try {
       const savedUser = localStorage.getItem("finsafe_user");
-      const savedOnboarding = localStorage.getItem(
-        "finsafe_onboarding"
-      );
+      const savedOnboarding = localStorage.getItem("finsafe_onboarding");
+      const savedExpenses = localStorage.getItem("finsafe_demo_expenses");
 
       if (savedUser) {
         setUser(JSON.parse(savedUser));
+      }
+
+      if (savedExpenses) {
+        setExpensesList(JSON.parse(savedExpenses));
       }
 
       if (savedOnboarding) {
@@ -346,51 +546,9 @@ export default function Dashboard() {
         }
       }
 
-      // Check for live Supabase sync via Java Spring Boot backend
       const token = localStorage.getItem("finsafe_token");
       if (token) {
-        fetch(`${API_BASE_URL}/api/dashboard`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((dashData) => {
-            if (dashData) {
-              setUser((prev: any) => ({
-                ...prev,
-                name: dashData.fullName || prev?.name,
-                email: dashData.email || prev?.email,
-              }));
-              const syncedGoals: GoalDetail[] = Array.isArray(dashData.goals)
-                ? dashData.goals.map((g: any) => ({
-                    id: g.id,
-                    name: g.name,
-                    targetAmount: Number(g.targetAmount) || 0,
-                    savedAmount: Number(g.savedAmount) || 0,
-                    priority: g.priority || "HIGH",
-                    targetDate: g.targetDate || "",
-                    status: "IN_PROGRESS",
-                  }))
-                : [];
-              if (syncedGoals.length > 0) {
-                setDetailedGoals(syncedGoals);
-              }
-              const summedTarget = syncedGoals.reduce((sum, g) => sum + g.targetAmount, 0);
-              setOnboarding((prev: any) => ({
-                ...prev,
-                finances: {
-                  monthlyIncome: dashData.monthlyIncome,
-                  currentBalance: dashData.currentBalance,
-                  monthlyExpenses: dashData.monthlyExpenses,
-                  monthlyEmi: dashData.monthlyEmi,
-                },
-                goals: syncedGoals.length > 0
-                  ? syncedGoals.map((g) => g.name)
-                  : prev?.goals || [],
-                targetAmount: summedTarget > 0 ? summedTarget : prev?.targetAmount,
-              }));
-            }
-          })
-          .catch((err) => console.warn("Live dashboard sync error:", err));
+        syncBackendCollections(token);
       }
     } catch (error) {
       console.error("Unable to load FinSafe user data:", error);
@@ -403,6 +561,9 @@ export default function Dashboard() {
     function handleOutsideClick(e: MouseEvent) {
       if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
         setProfileMenuOpen(false);
+      }
+      if (notificationMenuRef.current && !notificationMenuRef.current.contains(e.target as Node)) {
+        setNotificationsOpen(false);
       }
     }
     document.addEventListener("mousedown", handleOutsideClick);
@@ -418,35 +579,115 @@ export default function Dashboard() {
     router.push("/login");
   }
 
-  // USER DETAILS
+  // USER & FINANCIAL METRICS
 
-  const userName =
-    user.name || user.fullName || "User";
-
+  const userName = user.name || user.fullName || "User";
   const firstName = userName.trim().split(/\s+/)[0];
-
   const initials = getInitials(userName);
 
-  // FINANCIAL DETAILS
-
   const finances = onboarding.finances || {};
-
   const monthlyIncome = Number(finances.monthlyIncome) || 0;
-
   const currentBalance = Number(finances.currentBalance) || 0;
-
   const monthlyExpenses = Number(finances.monthlyExpenses) || 0;
-
   const monthlyEmi = Number(finances.monthlyEmi) || 0;
-
-  const monthlySurplus =
-    monthlyIncome - monthlyExpenses - monthlyEmi;
+  const monthlySurplus = monthlyIncome - monthlyExpenses - monthlyEmi;
 
   const savingsGoals = onboarding.goals || [];
-
   const targetAmount = Number(onboarding.targetAmount) || 0;
-
   const targetTimeline = onboarding.targetTimeline || "";
+
+  // Dynamic Health Score (0-100) for Recharts gauge
+  const healthScore = useMemo(() => {
+    if (monthlyIncome <= 0) {
+      return currentBalance >= 10000 ? 60 : 35;
+    }
+    let score = 50 + (monthlySurplus / monthlyIncome) * 40;
+    if (currentBalance >= 10000) score += 15;
+    else score -= 10;
+    if (monthlyEmi / monthlyIncome > 0.4) score -= 20;
+    return Math.max(5, Math.min(100, Math.round(score)));
+  }, [monthlyIncome, monthlySurplus, currentBalance, monthlyEmi]);
+
+  const spendingChartData = useMemo(() => {
+    const positiveSurplus = Math.max(0, monthlySurplus);
+    const items = [
+      { name: "Expenses", value: monthlyExpenses, color: "#e36b7c" },
+      { name: "EMI", value: monthlyEmi, color: "#f3c348" },
+      { name: "Surplus", value: positiveSurplus, color: "#35af7b" },
+    ].filter((d) => d.value > 0);
+    return items.length > 0 ? items : [{ name: "No Data", value: 1, color: "#e4ebe7" }];
+  }, [monthlyExpenses, monthlyEmi, monthlySurplus]);
+
+  const gaugeChartData = useMemo(
+    () => [
+      { name: "Score", value: healthScore, color: healthScore >= 70 ? "#25a86a" : healthScore >= 40 ? "#f3c347" : "#dc5555" },
+      { name: "Remaining", value: 100 - healthScore, color: "#e7eae8" },
+    ],
+    [healthScore]
+  );
+
+  // Live financial notifications
+  const notifications = useMemo(() => {
+    const list: { title: string; detail: string; type: "warn" | "ok" }[] = [];
+    if (currentBalance < 10000) {
+      list.push({
+        title: "Low Safety Reserve (Rule V4)",
+        detail: `Current balance (${formatCurrency(currentBalance)}) is below the ₹10,000 minimum buffer.`,
+        type: "warn",
+      });
+    }
+    if (monthlySurplus < 0) {
+      list.push({
+        title: "Monthly Deficit Warning",
+        detail: `Monthly expenses + EMI exceed income by ${formatCurrency(Math.abs(monthlySurplus))}.`,
+        type: "warn",
+      });
+    }
+    if (monthlyIncome > 0 && monthlyEmi / monthlyIncome > 0.4) {
+      list.push({
+        title: "High EMI Burden (Rules V6/V7)",
+        detail: `EMIs consume ${Math.round((monthlyEmi / monthlyIncome) * 100)}% of monthly income (> 40%).`,
+        type: "warn",
+      });
+    }
+    if (decisionsHistory.length > 0) {
+      const latest = decisionsHistory[0];
+      list.push({
+        title: `Latest Decision: ${latest.itemName}`,
+        detail: `${latest.finalRecommendation} (${latest.validatorStatus}) for ${formatCurrency(latest.purchaseAmount)}.`,
+        type: "ok",
+      });
+    }
+    if (list.length === 0) {
+      list.push({
+        title: "Finances Looking Healthy",
+        detail: `Your buffer (${formatCurrency(currentBalance)}) and surplus (${formatCurrency(monthlySurplus)}) are on track.`,
+        type: "ok",
+      });
+    }
+    return list;
+  }, [currentBalance, monthlySurplus, monthlyIncome, monthlyEmi, decisionsHistory]);
+
+  const filteredDecisions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return decisionsHistory;
+    return decisionsHistory.filter(
+      (d) =>
+        d.itemName.toLowerCase().includes(q) ||
+        d.finalRecommendation.toLowerCase().includes(q) ||
+        d.validatorStatus.toLowerCase().includes(q)
+    );
+  }, [decisionsHistory, searchQuery]);
+
+  const filteredExpenses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return expensesList;
+    return expensesList.filter(
+      (e) =>
+        e.category.toLowerCase().includes(q) ||
+        (e.description || "").toLowerCase().includes(q)
+    );
+  }, [expensesList, searchQuery]);
 
   const bills = monthlyEmi > 0
     ? [
@@ -460,22 +701,93 @@ export default function Dashboard() {
       ]
     : [];
 
-  // PURCHASE ANALYZER
+  // PURCHASE ANALYZER & AI ASSISTANT
 
   async function handleAnalyze(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setAnalyzeError("");
     setAnalyzeResult(null);
+    setChatResult(null);
 
-    const parsed = parsePurchaseInput(purchase);
-    if (!parsed) {
-      setAnalyzeError('Please include a purchase price, e.g. "Laptop worth 80000" or "Phone 25k".');
+    const rawText = purchase.trim();
+    if (!rawText) {
+      setAnalyzeError('Please type a purchase (e.g. "Laptop worth 80,000") or ask a financial question.');
       return;
     }
 
+    const parsed = parsePurchaseInput(rawText);
+    const shouldAskAssistant = analyzerMode === "ask" || !parsed;
     const token = localStorage.getItem("finsafe_token");
+
+    if (shouldAskAssistant) {
+      if (!token) {
+        const lower = rawText.toLowerCase();
+        if (parsed) {
+          const preview = computeDemoFallbackAnalysis(
+            parsed.item,
+            parsed.price,
+            currentBalance,
+            monthlyIncome,
+            monthlyExpenses,
+            monthlyEmi
+          );
+          setChatResult({
+            intent: "check_purchase",
+            confidence: 0.92,
+            amount: parsed.price,
+            answer: preview.explanation,
+            engine: "DEMO_PREVIEW",
+            decision: preview,
+          });
+          return;
+        }
+        let demoAnswer = `Your current balance is ${formatCurrency(currentBalance)} with monthly income ${formatCurrency(monthlyIncome)} and monthly surplus ${formatCurrency(monthlySurplus)}.`;
+        let demoIntent = "balance_query";
+        if (lower.includes("goal")) {
+          demoIntent = "goal_impact";
+          demoAnswer = savingsGoals.length
+            ? `Active goals: ${savingsGoals.join(", ")} (Total target ${formatCurrency(targetAmount)}).`
+            : "No savings goals configured yet.";
+        } else if (lower.includes("emi") || lower.includes("bill") || lower.includes("expense")) {
+          demoIntent = "upcoming_expenses";
+          demoAnswer = `Monthly expenses: ${formatCurrency(monthlyExpenses)}, monthly EMI: ${formatCurrency(monthlyEmi)}. Total monthly outflow: ${formatCurrency(monthlyExpenses + monthlyEmi)}.`;
+        }
+        setChatResult({
+          intent: demoIntent,
+          confidence: 0.9,
+          answer: demoAnswer,
+          engine: "DEMO_PREVIEW",
+        });
+        return;
+      }
+
+      setIsAnalyzing(true);
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/purchases/ask`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ query: rawText }),
+        });
+        if (!res.ok) {
+          throw new Error("Could not reach AI assistant on backend.");
+        }
+        const data: ChatAssistantResult = await res.json();
+        setChatResult(data);
+        if (data.decision) {
+          syncBackendCollections(token);
+        }
+      } catch (err: any) {
+        setAnalyzeError(err?.message || "Unable to reach AI assistant.");
+      } finally {
+        setIsAnalyzing(false);
+      }
+      return;
+    }
+
     if (!token) {
-      // 1-click demo persona or offline user -> run identical safety checks locally as preview
       const preview = computeDemoFallbackAnalysis(
         parsed.item,
         parsed.price,
@@ -497,9 +809,10 @@ export default function Dashboard() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
+          query: rawText,
           item: parsed.item,
           price: parsed.price,
-          paymentMethod: "UPFRONT",
+          paymentMethod,
         }),
       });
 
@@ -512,6 +825,7 @@ export default function Dashboard() {
 
       const data: AnalyzeResult = await res.json();
       setAnalyzeResult(data);
+      syncBackendCollections(token);
     } catch (error: any) {
       console.error("Purchase analyze error:", error);
       const rawMsg = error?.message || "";
@@ -525,7 +839,7 @@ export default function Dashboard() {
     }
   }
 
-  // GOALS MODAL & SUPABASE SYNC
+  // GOALS MODAL & SUPABASE CRUD
 
   async function openGoalsModal() {
     setGoalsModalOpen(true);
@@ -592,6 +906,7 @@ export default function Dashboard() {
     const token = localStorage.getItem("finsafe_token");
     if (!token) {
       const localGoal: GoalDetail = {
+        id: Date.now(),
         name: trimmedName,
         targetAmount: target,
         savedAmount: saved,
@@ -603,11 +918,7 @@ export default function Dashboard() {
       setDetailedGoals(updated);
       const total = updated.reduce((sum, g) => sum + g.targetAmount, 0);
       setOnboarding((prev) => {
-        const next = {
-          ...prev,
-          goals: updated.map((g) => g.name),
-          targetAmount: total,
-        };
+        const next = { ...prev, goals: updated.map((g) => g.name), targetAmount: total };
         localStorage.setItem("finsafe_onboarding", JSON.stringify(next));
         return next;
       });
@@ -667,6 +978,166 @@ export default function Dashboard() {
       setGoalError(err?.message || "Failed to create goal.");
     } finally {
       setGoalSaving(false);
+    }
+  }
+
+  async function handleBoostGoalSavings(goal: GoalDetail, increment: number) {
+    setGoalError("");
+    const newSaved = Math.min(goal.targetAmount, Math.max(0, goal.savedAmount + increment));
+    const token = localStorage.getItem("finsafe_token");
+
+    if (!token || !goal.id) {
+      setDetailedGoals((prev) =>
+        prev.map((g) =>
+          g.name === goal.name && g.id === goal.id
+            ? { ...g, savedAmount: newSaved, status: newSaved >= g.targetAmount ? "REACHED" : "IN_PROGRESS" }
+            : g
+        )
+      );
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/goals/${goal.id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ savedAmount: newSaved }),
+      });
+      if (!res.ok) throw new Error("Failed to update goal savings.");
+      const updated = await res.json();
+      setDetailedGoals((prev) =>
+        prev.map((g) =>
+          g.id === goal.id
+            ? {
+                ...g,
+                savedAmount: Number(updated.savedAmount) || newSaved,
+                status: updated.status || g.status,
+              }
+            : g
+        )
+      );
+    } catch (err: any) {
+      setGoalError(err?.message || "Unable to update goal.");
+    }
+  }
+
+  async function handleDeleteGoal(goal: GoalDetail, idx: number) {
+    setGoalError("");
+    const token = localStorage.getItem("finsafe_token");
+
+    if (!token || !goal.id) {
+      const next = detailedGoals.filter((_, i) => i !== idx);
+      setDetailedGoals(next);
+      const total = next.reduce((sum, g) => sum + g.targetAmount, 0);
+      setOnboarding((prev) => {
+        const updated = { ...prev, goals: next.map((g) => g.name), targetAmount: total };
+        localStorage.setItem("finsafe_onboarding", JSON.stringify(updated));
+        return updated;
+      });
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/goals/${goal.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Could not delete goal.");
+      const next = detailedGoals.filter((g) => g.id !== goal.id);
+      setDetailedGoals(next);
+      const total = next.reduce((sum, g) => sum + g.targetAmount, 0);
+      setOnboarding((prev) => ({ ...prev, goals: next.map((g) => g.name), targetAmount: total }));
+    } catch (err: any) {
+      setGoalError(err?.message || "Failed to delete goal.");
+    }
+  }
+
+  // EXPENSE TRACKING CRUD
+
+  async function handleLogExpense(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setExpenseError("");
+    const amt = Number(expenseAmount);
+    if (!amt || amt <= 0) {
+      setExpenseError("Please enter a valid positive amount.");
+      return;
+    }
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) {
+      const localExp: ExpenseRecord = {
+        id: Date.now(),
+        category: expenseCategory,
+        amount: amt,
+        description: expenseDesc.trim() || expenseCategory,
+        expenseDate,
+      };
+      const updated = [localExp, ...expensesList];
+      setExpensesList(updated);
+      localStorage.setItem("finsafe_demo_expenses", JSON.stringify(updated));
+      setOnboarding((prev) => {
+        const nextFin = {
+          ...prev.finances,
+          monthlyExpenses: (Number(prev.finances?.monthlyExpenses) || 0) + amt,
+        };
+        const next = { ...prev, finances: nextFin };
+        localStorage.setItem("finsafe_onboarding", JSON.stringify(next));
+        return next;
+      });
+      setExpenseAmount("");
+      setExpenseDesc("");
+      setExpenseModalOpen(false);
+      return;
+    }
+
+    setExpenseSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/expenses`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          category: expenseCategory,
+          amount: amt,
+          description: expenseDesc.trim() || expenseCategory,
+          expenseDate,
+        }),
+      });
+      if (!res.ok) throw new Error("Could not record expense in Supabase.");
+      setExpenseAmount("");
+      setExpenseDesc("");
+      setExpenseModalOpen(false);
+      await syncBackendCollections(token);
+    } catch (err: any) {
+      setExpenseError(err?.message || "Failed to log expense.");
+    } finally {
+      setExpenseSaving(false);
+    }
+  }
+
+  async function handleDeleteExpense(exp: ExpenseRecord) {
+    const token = localStorage.getItem("finsafe_token");
+    if (!token || !exp.id) {
+      const updated = expensesList.filter((e) => e.id !== exp.id);
+      setExpensesList(updated);
+      localStorage.setItem("finsafe_demo_expenses", JSON.stringify(updated));
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/expenses/${exp.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        await syncBackendCollections(token);
+      }
+    } catch (err) {
+      console.warn("Delete expense error:", err);
     }
   }
 
@@ -873,6 +1344,9 @@ export default function Dashboard() {
                   if (item.name === "Settings") {
                     e.preventDefault();
                     openProfileModal();
+                  } else if (item.name === "Help & Support") {
+                    e.preventDefault();
+                    setHelpModalOpen(true);
                   }
                 }}
                 className={`nav-item ${
@@ -910,20 +1384,62 @@ export default function Dashboard() {
             <Menu size={22} />
           </button>
 
-          <div className="search-box">
+          <form
+            className="search-box"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (parsePurchaseInput(searchQuery)) {
+                setPurchase(searchQuery);
+                document.getElementById("analyzer")?.scrollIntoView({ behavior: "smooth" });
+              } else if (searchQuery.trim()) {
+                document.getElementById("history")?.scrollIntoView({ behavior: "smooth" });
+              }
+            }}
+          >
             <Search size={20} />
-            <input placeholder="Search anything..." />
-          </div>
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search decisions, expenses, or type purchase..."
+              aria-label="Search financial dashboard"
+            />
+          </form>
 
           <div className="profile-area">
 
-            <button
-              className="icon-button"
-              aria-label="Notifications"
-            >
-              <Bell size={22} />
-              <span className="notification-dot" />
-            </button>
+            <div className="profile-menu-wrapper" ref={notificationMenuRef}>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Notifications"
+                onClick={() => setNotificationsOpen((o) => !o)}
+              >
+                <Bell size={22} />
+                <span className="notification-dot" />
+              </button>
+
+              {notificationsOpen && (
+                <div className="profile-dropdown notification-dropdown" role="menu">
+                  <div className="profile-dropdown-header">
+                    <strong>Safety Alerts & Insights</strong>
+                    <span>{notifications.length} active notice(s)</span>
+                  </div>
+                  {notifications.map((n, idx) => (
+                    <div className="notification-item" key={idx}>
+                      <div className="notification-title">
+                        {n.type === "warn" ? (
+                          <AlertTriangle size={14} color="#d97706" />
+                        ) : (
+                          <CheckCircle size={14} color="#239b56" />
+                        )}
+                        <strong>{n.title}</strong>
+                      </div>
+                      <p>{n.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="profile-menu-wrapper" ref={profileMenuRef}>
               <button
@@ -971,6 +1487,18 @@ export default function Dashboard() {
                   >
                     <Target size={15} />
                     Manage Goals
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setExpenseModalOpen(true);
+                    }}
+                  >
+                    <Plus size={15} />
+                    Log Expense
                   </button>
                   <button
                     type="button"
@@ -1082,7 +1610,7 @@ export default function Dashboard() {
 
           <div className="dashboard-grid">
 
-            {/* SPENDING OVERVIEW */}
+            {/* SPENDING OVERVIEW (RECHARTS DONUT) */}
 
             <div className="panel spending-panel">
 
@@ -1104,11 +1632,29 @@ export default function Dashboard() {
 
               <div className="spending-content">
 
-                <div className="donut-chart">
-                  <div className="donut-inner">
-                    <strong>
-                      {formatCurrency(monthlyExpenses)}
-                    </strong>
+                <div className="recharts-donut-wrap">
+                  <PieChart width={126} height={126}>
+                    <Pie
+                      data={spendingChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={38}
+                      outerRadius={54}
+                      paddingAngle={2}
+                      stroke="none"
+                    >
+                      {spendingChartData.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val) => formatCurrency(Number(val ?? 0))}
+                    />
+                  </PieChart>
+                  <div className="recharts-donut-center">
+                    <strong>{formatCurrency(monthlyExpenses)}</strong>
                     <span>Spent</span>
                   </div>
                 </div>
@@ -1149,11 +1695,11 @@ export default function Dashboard() {
                         className="legend-dot"
                         style={{ background: "#35af7b" }}
                       />
-                      Monthly Income
+                      Monthly Surplus
                     </span>
 
                     <strong>
-                      {formatCurrency(monthlyIncome)}
+                      {formatCurrency(monthlySurplus)}
                     </strong>
                   </div>
 
@@ -1164,13 +1710,13 @@ export default function Dashboard() {
               <div className="spending-footer">
                 <span className="green-pill">
                   <TrendingDown size={14} />
-                  Your monthly spending
+                  Your monthly allocation
                 </span>
               </div>
 
             </div>
 
-            {/* FINANCIAL HEALTH / CASH FLOW */}
+            {/* FINANCIAL HEALTH (RECHARTS GAUGE) */}
 
             <div className="panel health-panel">
 
@@ -1190,7 +1736,29 @@ export default function Dashboard() {
 
               <div className="health-content">
 
-                <div className="health-gauge" />
+                <div className="recharts-gauge-wrap">
+                  <PieChart width={150} height={86}>
+                    <Pie
+                      data={gaugeChartData}
+                      dataKey="value"
+                      startAngle={180}
+                      endAngle={0}
+                      cx="50%"
+                      cy={74}
+                      innerRadius={46}
+                      outerRadius={60}
+                      stroke="none"
+                    >
+                      {gaugeChartData.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color} />
+                      ))}
+                    </Pie>
+                  </PieChart>
+                  <div className="recharts-gauge-label">
+                    <strong>{healthScore}</strong>
+                    <span>/ 100</span>
+                  </div>
+                </div>
 
                 <div className="health-score">
                   {formatCurrency(monthlySurplus)}
@@ -1332,7 +1900,7 @@ export default function Dashboard() {
                     </div>
 
                     <div className="goal-footer">
-                      Added to your savings plan
+                      Protected savings goal
                     </div>
 
                   </div>
@@ -1361,7 +1929,7 @@ export default function Dashboard() {
 
         <section className="lower-grid">
 
-          {/* PURCHASE ANALYZER */}
+          {/* PURCHASE ANALYZER + AI ASSISTANT */}
 
           <div
             className="panel analyzer-panel"
@@ -1377,15 +1945,34 @@ export default function Dashboard() {
                 />
 
                 <span className="analyzer-title">
-                  Purchase Analyzer
+                  Purchase Analyzer & AI Advisor
                 </span>
 
+              </div>
+
+              <div className="analyzer-mode-tabs">
+                <button
+                  type="button"
+                  className={`mode-tab ${analyzerMode === "analyze" ? "active" : ""}`}
+                  onClick={() => setAnalyzerMode("analyze")}
+                >
+                  Purchase Check
+                </button>
+                <button
+                  type="button"
+                  className={`mode-tab ${analyzerMode === "ask" ? "active" : ""}`}
+                  onClick={() => setAnalyzerMode("ask")}
+                >
+                  <Bot size={13} /> Ask AI
+                </button>
               </div>
 
             </div>
 
             <p className="analyzer-description">
-              Check if your desired purchase is financially safe.
+              {analyzerMode === "analyze"
+                ? "Check if your desired purchase is safe using stress testing & V1–V9 rules."
+                : "Ask questions about your balance, upcoming EMIs, goals, or any purchase."}
             </p>
 
             <form
@@ -1393,10 +1980,11 @@ export default function Dashboard() {
               onSubmit={handleAnalyze}
             >
 
-              <ShoppingCart
-                size={19}
-                color="#426f5c"
-              />
+              {analyzerMode === "analyze" ? (
+                <ShoppingCart size={19} color="#426f5c" />
+              ) : (
+                <Bot size={19} color="#426f5c" />
+              )}
 
               <input
                 value={purchase}
@@ -1404,16 +1992,33 @@ export default function Dashboard() {
                   setPurchase(e.target.value);
                   setAnalyzeError("");
                 }}
-                placeholder="e.g. Laptop worth ₹80,000"
-                aria-label="Enter your desired purchase"
+                placeholder={
+                  analyzerMode === "analyze"
+                    ? "e.g. Laptop worth ₹80,000"
+                    : "e.g. What is my balance? / Can I buy a phone for 25k?"
+                }
+                aria-label="Enter your desired purchase or question"
               />
+
+              {analyzerMode === "analyze" && (
+                <select
+                  className="payment-method-select"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as "AUTO" | "UPFRONT" | "EMI")}
+                  aria-label="Payment method"
+                >
+                  <option value="AUTO">Auto Compare</option>
+                  <option value="UPFRONT">Upfront</option>
+                  <option value="EMI">EMI</option>
+                </select>
+              )}
 
               <button
                 type="submit"
                 className="primary-button"
                 disabled={isAnalyzing}
               >
-                {isAnalyzing ? "Analyzing..." : "Analyze"} <ArrowRight size={15} />
+                {isAnalyzing ? "Running..." : analyzerMode === "analyze" ? "Analyze" : "Ask"} <ArrowRight size={15} />
               </button>
 
             </form>
@@ -1424,76 +2029,158 @@ export default function Dashboard() {
               </p>
             )}
 
-            {analyzeResult && (
+            {chatResult && (
               <div className="analyzer-result-card" role="status">
                 <div className="analyzer-result-header">
-                  <span
-                    className={`verdict-badge verdict-${analyzeResult.finalRecommendation
-                      .toLowerCase()
-                      .replace(/\s+/g, "-")}`}
-                  >
-                    {analyzeResult.finalRecommendation}
-                  </span>
                   <span className="validator-pill">
-                    Validator: {analyzeResult.validatorStatus}
+                    Intent: {chatResult.intent} ({Math.round((chatResult.confidence || 0) * 100)}%)
                   </span>
-                  {analyzeResult.isLocalPreview && (
-                    <span className="preview-pill">Demo Preview</span>
+                  {chatResult.engine && (
+                    <span className="preview-pill">{chatResult.engine}</span>
                   )}
                 </div>
-
-                <p className="analyzer-result-text">
-                  {analyzeResult.explanation}
-                </p>
-
-                <div className="analyzer-result-metrics">
-                  <span>
-                    Max Safe Purchase:{" "}
-                    <strong>{formatCurrency(analyzeResult.maxSafePurchase ?? 0)}</strong>
-                  </span>
-                  {analyzeResult.projectedBalanceBadCase !== undefined && (
-                    <span>
-                      Bad-Case Balance:{" "}
-                      <strong>{formatCurrency(analyzeResult.projectedBalanceBadCase)}</strong>
-                    </span>
-                  )}
-                  {analyzeResult.triggeredRules && analyzeResult.triggeredRules.length > 0 && (
-                    <span>
-                      Rules: <strong>{analyzeResult.triggeredRules.join(", ")}</strong>
-                    </span>
-                  )}
-                </div>
+                <p className="analyzer-result-text">{chatResult.answer}</p>
               </div>
             )}
 
-            <div className="suggestions">
+            {(() => {
+              const displayDecision = analyzeResult || chatResult?.decision || null;
+              if (!displayDecision) return null;
+              return (
+                <div className="analyzer-result-card" role="status">
+                  <div className="analyzer-result-header">
+                    <span
+                      className={`verdict-badge verdict-${displayDecision.finalRecommendation
+                        .toLowerCase()
+                        .replace(/\s+/g, "-")}`}
+                    >
+                      {displayDecision.finalRecommendation}
+                    </span>
+                    <span className="validator-pill">
+                      Validator: {displayDecision.validatorStatus}
+                    </span>
+                    {displayDecision.analysisSource && (
+                      <span className="validator-pill">
+                        {displayDecision.analysisSource === "PYTHON_AI_ENGINE"
+                          ? "Python AI Engine"
+                          : displayDecision.analysisSource === "DEMO_PREVIEW"
+                            ? "Demo Preview"
+                            : "Java Safety Engine"}
+                      </span>
+                    )}
+                    {displayDecision.intent && (
+                      <span className="preview-pill">
+                        {displayDecision.intent} ({Math.round((displayDecision.confidence || 0) * 100)}%)
+                      </span>
+                    )}
+                  </div>
 
-              Popular Suggestions:
+                  <p className="analyzer-result-text">
+                    {displayDecision.explanation}
+                  </p>
+
+                  <div className="analyzer-result-metrics">
+                    <span>
+                      Max Safe Purchase:{" "}
+                      <strong>{formatCurrency(displayDecision.maxSafePurchase ?? 0)}</strong>
+                    </span>
+                    {displayDecision.projectedBalanceTypical !== undefined && (
+                      <span>
+                        Typical Balance:{" "}
+                        <strong>{formatCurrency(displayDecision.projectedBalanceTypical)}</strong>
+                      </span>
+                    )}
+                    {displayDecision.projectedBalanceBadCase !== undefined && (
+                      <span>
+                        Bad-Case Balance:{" "}
+                        <strong>{formatCurrency(displayDecision.projectedBalanceBadCase)}</strong>
+                      </span>
+                    )}
+                    {displayDecision.triggeredRules && displayDecision.triggeredRules.length > 0 && (
+                      <span>
+                        Rules: <strong>{displayDecision.triggeredRules.join(", ")}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  {displayDecision.paymentOptions && displayDecision.paymentOptions.length > 0 && (
+                    <div className="analyzer-subpanel">
+                      <strong>Buy Now vs EMI Comparison:</strong>
+                      <div className="payment-options-grid">
+                        {displayDecision.paymentOptions.map((opt, i) => (
+                          <div className="payment-option-chip" key={i}>
+                            <span>
+                              {opt.option === "buy_now"
+                                ? "Pay Full"
+                                : `${opt.tenureMonths}m EMI (${formatCurrency(opt.monthlyPayment)}/mo)`}
+                            </span>
+                            <strong className={`opt-verdict-${opt.verdict}`}>
+                              {opt.verdict}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {displayDecision.goalImpacts && displayDecision.goalImpacts.length > 0 && (
+                    <div className="analyzer-subpanel">
+                      <strong>Goal Impact:</strong>
+                      <div className="payment-options-grid">
+                        {displayDecision.goalImpacts.map((gi, i) => (
+                          <div className="payment-option-chip" key={i}>
+                            <span>
+                              {gi.goalName} ({gi.priority})
+                            </span>
+                            <strong>{gi.status.replace(/_/g, " ")}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="suggestions">
+              {analyzerMode === "analyze" ? "Popular Suggestions:" : "Try Asking:"}
 
               <div className="suggestion-list">
-
-                {suggestions.map((item) => {
-                  const Icon = item.icon;
-
-                  return (
-                    <button
-                      type="button"
-                      className="suggestion-chip"
-                      key={item.name}
-                      onClick={() => {
-                        setPurchase(item.sample);
-                        setAnalyzeError("");
-                        setAnalyzeResult(null);
-                      }}
-                    >
-                      <Icon size={14} />
-                      {item.name}
-                    </button>
-                  );
-                })}
-
+                {analyzerMode === "analyze"
+                  ? suggestions.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          type="button"
+                          className="suggestion-chip"
+                          key={item.name}
+                          onClick={() => {
+                            setPurchase(item.sample);
+                            setAnalyzeError("");
+                            setAnalyzeResult(null);
+                            setChatResult(null);
+                          }}
+                        >
+                          <Icon size={14} />
+                          {item.name}
+                        </button>
+                      );
+                    })
+                  : assistantPrompts.map((prompt) => (
+                      <button
+                        type="button"
+                        className="suggestion-chip"
+                        key={prompt}
+                        onClick={() => {
+                          setPurchase(prompt);
+                          setAnalyzeError("");
+                        }}
+                      >
+                        <Bot size={13} />
+                        {prompt}
+                      </button>
+                    ))}
               </div>
-
             </div>
 
             <img
@@ -1617,7 +2304,7 @@ export default function Dashboard() {
                   },
                   {
                     name: "Track Expenses",
-                    icon: ChartColumn,
+                    icon: Plus,
                     href: "#history",
                   },
                 ].map((action) => {
@@ -1635,6 +2322,9 @@ export default function Dashboard() {
                         } else if (action.name === "Update Profile") {
                           e.preventDefault();
                           openProfileModal();
+                        } else if (action.name === "Track Expenses") {
+                          e.preventDefault();
+                          setExpenseModalOpen(true);
                         }
                       }}
                     >
@@ -1674,11 +2364,123 @@ export default function Dashboard() {
 
         </section>
 
+        {/* FINANCIAL HISTORY & EXPENSE TRACKING SECTION */}
+
+        <section className="history-grid" id="history">
+          <div className="panel history-panel">
+            <div className="panel-heading">
+              <div className="heading-left">
+                <FileText className="heading-icon" size={22} />
+                Decision Audit History
+              </div>
+              <span className="small-select">
+                {filteredDecisions.length} record(s)
+              </span>
+            </div>
+
+            {filteredDecisions.length > 0 ? (
+              <div className="history-list">
+                {filteredDecisions.slice(0, 8).map((d) => (
+                  <button
+                    type="button"
+                    key={d.id}
+                    className="history-row"
+                    onClick={() => setSelectedDecision(selectedDecision?.id === d.id ? null : d)}
+                  >
+                    <div className="history-row-main">
+                      <div>
+                        <strong>{d.itemName}</strong>
+                        <span className="history-meta">
+                          {formatCurrency(d.purchaseAmount)} · {d.paymentMethod}
+                          {d.createdAt ? ` · ${d.createdAt.slice(0, 10)}` : ""}
+                        </span>
+                      </div>
+                      <span
+                        className={`verdict-badge verdict-${d.finalRecommendation
+                          .toLowerCase()
+                          .replace(/\s+/g, "-")}`}
+                      >
+                        {d.finalRecommendation}
+                      </span>
+                    </div>
+                    {selectedDecision?.id === d.id && (
+                      <div className="history-detail">
+                        <p>{d.explanationText}</p>
+                        <div className="history-detail-meta">
+                          <span>Validator: <strong>{d.validatorStatus}</strong></span>
+                          {d.maxSafePurchase !== undefined && (
+                            <span>Max Safe: <strong>{formatCurrency(d.maxSafePurchase)}</strong></span>
+                          )}
+                          {parseJsonStringArray(d.triggeredRules).length > 0 && (
+                            <span>Rules: <strong>{parseJsonStringArray(d.triggeredRules).join(", ")}</strong></span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="goals-empty">
+                No purchase decisions recorded yet. Run an analysis above to save your first audit trail!
+              </p>
+            )}
+          </div>
+
+          <div className="panel history-panel">
+            <div className="panel-heading">
+              <div className="heading-left">
+                <ChartColumn className="heading-icon" size={22} />
+                Tracked Expenses
+              </div>
+              <button
+                type="button"
+                className="small-action-btn"
+                onClick={() => setExpenseModalOpen(true)}
+              >
+                <Plus size={14} /> Log Expense
+              </button>
+            </div>
+
+            {filteredExpenses.length > 0 ? (
+              <div className="history-list">
+                {filteredExpenses.slice(0, 8).map((exp, idx) => (
+                  <div className="expense-row" key={exp.id ?? idx}>
+                    <div>
+                      <strong>{exp.category}</strong>
+                      <span className="history-meta">
+                        {exp.description || "Expense"} · {exp.expenseDate}
+                      </span>
+                    </div>
+                    <div className="expense-row-right">
+                      <strong>{formatCurrency(exp.amount)}</strong>
+                      <button
+                        type="button"
+                        className="icon-delete-btn"
+                        aria-label={`Delete ${exp.category} expense`}
+                        onClick={() => handleDeleteExpense(exp)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="goals-empty">
+                No individual expenses logged yet. Click &quot;Log Expense&quot; to record daily spending.
+              </p>
+            )}
+          </div>
+        </section>
+
         <footer className="dashboard-footer">
           FinSafe © 2026 · Plan Smart. Spend Safe.
         </footer>
 
       </section>
+
+      {/* GOALS MODAL (FULL CRUD) */}
 
       {goalsModalOpen && (
         <div
@@ -1748,6 +2550,24 @@ export default function Dashboard() {
                           style={{ width: `${pct}%` }}
                         />
                       </div>
+                      <div className="goals-modal-actions">
+                        <button
+                          type="button"
+                          className="small-action-btn"
+                          onClick={() => handleBoostGoalSavings(g, 5000)}
+                          disabled={g.savedAmount >= g.targetAmount}
+                        >
+                          <Plus size={12} /> ₹5,000 Saved
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-delete-btn"
+                          aria-label={`Delete ${g.name}`}
+                          onClick={() => handleDeleteGoal(g, idx)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -1815,6 +2635,142 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* LOG EXPENSE MODAL */}
+
+      {expenseModalOpen && (
+        <div
+          className="goals-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expense-modal-title"
+          onClick={() => setExpenseModalOpen(false)}
+        >
+          <div className="goals-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="goals-modal-header">
+              <div className="goals-modal-title-group">
+                <ChartColumn size={22} color="#103c32" />
+                <div>
+                  <h2 id="expense-modal-title">Track Expense</h2>
+                  <p>Log a daily expense to refine cash-flow forecasting and spending stats.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="goals-modal-close"
+                onClick={() => setExpenseModalOpen(false)}
+                aria-label="Close expense modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form className="goals-add-form" style={{ borderTop: "none", paddingTop: 0 }} onSubmit={handleLogExpense}>
+              <div className="goals-add-grid">
+                <label className="profile-field">
+                  <span>Category</span>
+                  <select value={expenseCategory} onChange={(e) => setExpenseCategory(e.target.value)}>
+                    <option value="Groceries">Groceries</option>
+                    <option value="Rent">Rent</option>
+                    <option value="Utilities">Utilities</option>
+                    <option value="Entertainment">Entertainment</option>
+                    <option value="Healthcare">Healthcare</option>
+                    <option value="Shopping">Shopping</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
+                <label className="profile-field">
+                  <span>Amount (₹)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="e.g. 2500"
+                    value={expenseAmount}
+                    onChange={(e) => setExpenseAmount(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="profile-field">
+                  <span>Date</span>
+                  <input
+                    type="date"
+                    value={expenseDate}
+                    onChange={(e) => setExpenseDate(e.target.value)}
+                    required
+                  />
+                </label>
+                <label className="profile-field">
+                  <span>Description</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. Monthly groceries"
+                    value={expenseDesc}
+                    onChange={(e) => setExpenseDesc(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="profile-modal-actions">
+                <button type="button" className="goals-modal-cancel" onClick={() => setExpenseModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button" disabled={expenseSaving}>
+                  {expenseSaving ? "Saving..." : "Save Expense"}
+                </button>
+              </div>
+              {expenseError && (
+                <p className="analyzer-message analyzer-error" role="alert">
+                  {expenseError}
+                </p>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* HELP & SAFETY VALIDATOR GUIDE MODAL */}
+
+      {helpModalOpen && (
+        <div
+          className="goals-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="help-modal-title"
+          onClick={() => setHelpModalOpen(false)}
+        >
+          <div className="goals-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="goals-modal-header">
+              <div className="goals-modal-title-group">
+                <CircleHelp size={22} color="#103c32" />
+                <div>
+                  <h2 id="help-modal-title">FinSafe V1–V9 Safety Rules & Guide</h2>
+                  <p>How FinSafe combines ML forecasting with deterministic safety guardrails.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="goals-modal-close"
+                onClick={() => setHelpModalOpen(false)}
+                aria-label="Close help modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="help-rules-grid">
+              {VALIDATOR_RULES_GUIDE.map((rule) => (
+                <div className="help-rule-card" key={rule.code}>
+                  <span className="validator-pill">{rule.code}</span>
+                  <div>
+                    <strong>{rule.title}</strong>
+                    <p>{rule.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UPDATE PROFILE MODAL */}
 
       {profileModalOpen && (
         <div

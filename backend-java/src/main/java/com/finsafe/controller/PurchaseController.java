@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/purchases")
-@Tag(name = "Purchase Analyzer", description = "Core decision engine evaluating purchases with V1–V9 Safety Validator")
+@Tag(name = "Purchase Analyzer", description = "Core decision engine evaluating purchases with Python AI Engine and V1-V9 Safety Validator")
 public class PurchaseController {
 
     private final PurchaseService purchaseService;
@@ -27,5 +27,14 @@ public class PurchaseController {
             @RequestBody AnalyzeRequest request) {
         Long userId = (user != null) ? user.getId() : 1L;
         return ResponseEntity.ok(purchaseService.analyzePurchase(userId, request));
+    }
+
+    @PostMapping("/ask")
+    @Operation(summary = "Ask natural-language financial question (NLP intent + LangGraph assistant)")
+    public ResponseEntity<ChatResponse> askAssistant(
+            @AuthenticationPrincipal User user,
+            @RequestBody ChatRequest request) {
+        Long userId = (user != null) ? user.getId() : 1L;
+        return ResponseEntity.ok(purchaseService.askAssistant(userId, request.getQuery()));
     }
 }
