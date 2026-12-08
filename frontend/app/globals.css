@@ -3212,3 +3212,280 @@ a {
   color: #52685e;
   margin-top: 2px;
 }
+
+
+/* SETTINGS MODAL (ACCOUNT + APPEARANCE LIGHT/DARK MODE) */
+
+.settings-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid #e5ede8;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #d7e3dc;
+  background: #f5f9f6;
+  color: #264d41;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-tab.active {
+  background: #103c32;
+  color: #ffffff;
+  border-color: #103c32;
+}
+
+.settings-password-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e5ede8;
+}
+
+.settings-section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #264d41;
+  margin-bottom: 10px;
+}
+
+.appearance-subtitle {
+  font-size: 13px;
+  color: #5b6f66;
+  margin-bottom: 14px;
+}
+
+.appearance-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 550px) {
+  .appearance-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+.appearance-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 2px solid #dce6e0;
+  background: #f8fbf9;
+  text-align: left;
+  transition: 0.15s ease;
+}
+
+.appearance-card.selected {
+  border-color: #35a77b;
+  background: #eaf7ef;
+}
+
+.appearance-card strong {
+  display: block;
+  font-size: 14px;
+  color: #103c32;
+}
+
+.appearance-card span {
+  display: block;
+  font-size: 11px;
+  color: #5d6f67;
+  margin-top: 2px;
+}
+
+.appearance-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.light-icon {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.dark-icon {
+  background: #103c32;
+  color: #8fe1b8;
+}
+
+/* DARK THEME OVERRIDES */
+
+html[data-theme="dark"] {
+  --background: #0b1412;
+  --surface: #12211d;
+  --ivory: #162823;
+  --text: #e6f2ed;
+  --muted: #98b0a6;
+  --border: #233b34;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] body {
+  background: var(--background);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .main-content {
+  background: #0b1412;
+}
+
+html[data-theme="dark"] .main-content::before {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(11, 20, 18, 0.88),
+      rgba(11, 20, 18, 0.72)
+    ),
+    url("https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=1800")
+      center 43% / cover no-repeat;
+}
+
+html[data-theme="dark"] .welcome-title,
+html[data-theme="dark"] .welcome-subtitle,
+html[data-theme="dark"] .stat-value,
+html[data-theme="dark"] .quote,
+html[data-theme="dark"] .panel-heading,
+html[data-theme="dark"] .decision-title,
+html[data-theme="dark"] .recharts-donut-center strong,
+html[data-theme="dark"] .recharts-gauge-label strong,
+html[data-theme="dark"] .history-row-main strong,
+html[data-theme="dark"] .expense-row strong,
+html[data-theme="dark"] .goals-modal-title-group h2,
+html[data-theme="dark"] .goals-add-form h3,
+html[data-theme="dark"] .profile-dropdown-header strong,
+html[data-theme="dark"] .notification-title,
+html[data-theme="dark"] .help-rule-card strong,
+html[data-theme="dark"] .appearance-card strong {
+  color: #e9f5f0;
+}
+
+html[data-theme="dark"] .stat-label,
+html[data-theme="dark"] .health-message,
+html[data-theme="dark"] .decision-description,
+html[data-theme="dark"] .analyzer-description,
+html[data-theme="dark"] .history-meta,
+html[data-theme="dark"] .history-detail,
+html[data-theme="dark"] .goals-modal-title-group p,
+html[data-theme="dark"] .goals-modal-meta,
+html[data-theme="dark"] .goals-modal-amounts span,
+html[data-theme="dark"] .goals-empty,
+html[data-theme="dark"] .profile-dropdown-header span,
+html[data-theme="dark"] .notification-item p,
+html[data-theme="dark"] .help-rule-card p,
+html[data-theme="dark"] .appearance-subtitle,
+html[data-theme="dark"] .appearance-card span {
+  color: #9eb7ad;
+}
+
+html[data-theme="dark"] .panel,
+html[data-theme="dark"] .search-box,
+html[data-theme="dark"] .icon-button,
+html[data-theme="dark"] .profile,
+html[data-theme="dark"] .small-select,
+html[data-theme="dark"] .goals-modal,
+html[data-theme="dark"] .profile-dropdown {
+  background: #12211d;
+  border-color: #243d36;
+  color: #e6f2ed;
+}
+
+html[data-theme="dark"] .search-box input {
+  color: #e6f2ed;
+}
+
+html[data-theme="dark"] .analyzer-panel {
+  background: linear-gradient(135deg, #1b2a25, #14221e);
+}
+
+html[data-theme="dark"] .decision-panel {
+  background: linear-gradient(140deg, #142721, #10211c);
+}
+
+html[data-theme="dark"] .analyzer-form,
+html[data-theme="dark"] .analyzer-result-card,
+html[data-theme="dark"] .check-row,
+html[data-theme="dark"] .quick-action,
+html[data-theme="dark"] .history-row,
+html[data-theme="dark"] .expense-row,
+html[data-theme="dark"] .goals-modal-item,
+html[data-theme="dark"] .help-rule-card,
+html[data-theme="dark"] .payment-option-chip,
+html[data-theme="dark"] .appearance-card {
+  background: #172b25;
+  border-color: #29463e;
+  color: #e6f2ed;
+}
+
+html[data-theme="dark"] .appearance-card.selected {
+  background: #1c3a30;
+  border-color: #48bb8e;
+}
+
+html[data-theme="dark"] .analyzer-result-text,
+html[data-theme="dark"] .analyzer-subpanel,
+html[data-theme="dark"] .analyzer-result-metrics,
+html[data-theme="dark"] .goals-modal-amounts,
+html[data-theme="dark"] .profile-dropdown-item,
+html[data-theme="dark"] .profile-field span,
+html[data-theme="dark"] .settings-section-label {
+  color: #d3e5dd;
+}
+
+html[data-theme="dark"] .goals-add-grid input,
+html[data-theme="dark"] .goals-add-grid select,
+html[data-theme="dark"] .payment-method-select,
+html[data-theme="dark"] .suggestion-chip,
+html[data-theme="dark"] .mode-tab,
+html[data-theme="dark"] .settings-tab,
+html[data-theme="dark"] .goals-modal-close,
+html[data-theme="dark"] .goals-modal-cancel {
+  background: #0f1d19;
+  border-color: #2b473f;
+  color: #e6f2ed;
+}
+
+html[data-theme="dark"] .mode-tab.active,
+html[data-theme="dark"] .settings-tab.active {
+  background: #35a77b;
+  border-color: #35a77b;
+  color: #082019;
+}
+
+html[data-theme="dark"] .profile-dropdown-item:hover,
+html[data-theme="dark"] .notification-item:hover {
+  background: #1c332c;
+}
+
+html[data-theme="dark"] .validator-pill {
+  background: #1b362e;
+  color: #9ce0c3;
+}
+
+html[data-theme="dark"] .small-action-btn {
+  background: #1a382e;
+  border-color: #2c5c4b;
+  color: #9ce0c3;
+}
+
+html[data-theme="dark"] .analyzer-laptop {
+  opacity: 0.25;
+}

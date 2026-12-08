@@ -39,6 +39,9 @@ import {
   Trash2,
   Bot,
   AlertTriangle,
+  Sun,
+  Moon,
+  Lock,
 } from "lucide-react";
 import { PieChart, Pie, Cell, Tooltip } from "recharts";
 import { API_BASE_URL } from "@/lib/api";
@@ -445,6 +448,20 @@ export default function Dashboard() {
 
   const [helpModalOpen, setHelpModalOpen] = useState(false);
 
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"account" | "appearance">("account");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [accountSuccess, setAccountSuccess] = useState("");
+  const [accountForm, setAccountForm] = useState({
+    fullName: "",
+    email: "",
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -527,6 +544,13 @@ export default function Dashboard() {
   useEffect(() => {
     setExpenseDate(new Date().toISOString().split("T")[0]);
     try {
+      const savedTheme = localStorage.getItem("finsafe_theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        setTheme(savedTheme);
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      } else {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
       const savedUser = localStorage.getItem("finsafe_user");
       const savedOnboarding = localStorage.getItem("finsafe_onboarding");
       const savedExpenses = localStorage.getItem("finsafe_demo_expenses");
@@ -1154,6 +1178,137 @@ export default function Dashboard() {
     }
   }
 
+  // SETTINGS MODAL (ACCOUNT + APPEARANCE)
+
+  function openSettingsModal(defaultTab: "account" | "appearance" = "account") {
+    setSettingsTab(defaultTab);
+    setAccountError("");
+    setAccountSuccess("");
+    setAccountForm({
+      fullName: user.name || user.fullName || "",
+      email: user.email || "",
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    });
+    setSettingsModalOpen(true);
+  }
+
+  function handleChangeTheme(nextTheme: "light" | "dark") {
+    setTheme(nextTheme);
+    localStorage.setItem("finsafe_theme", nextTheme);
+    document.documentElement.setAttribute("data-theme", nextTheme);
+  }
+
+  async function handleUpdateAccount(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setAccountError("");
+    setAccountSuccess("");
+
+    const trimmedName = accountForm.fullName.trim();
+    const trimmedEmail = accountForm.email.trim().toLowerCase();
+    const wantsPasswordChange = Boolean(accountForm.newPassword || accountForm.confirmPassword);
+
+    if (!trimmedName) {
+      setAccountError("Username cannot be empty.");
+      return;
+    }
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setAccountError("Please enter a valid email address.");
+      return;
+    }
+    if (wantsPasswordChange) {
+      if (!accountForm.currentPassword) {
+        setAccountError("Please enter your current password to set a new password.");
+        return;
+      }
+      if (accountForm.newPassword.length < 6) {
+        setAccountError("New password must be at least 6 characters.");
+        return;
+      }
+      if (accountForm.newPassword !== accountForm.confirmPassword) {
+        setAccountError("New password and confirm password do not match.");
+        return;
+      }
+    }
+
+    const token = localStorage.getItem("finsafe_token");
+    if (!token) {
+      if (wantsPasswordChange) {
+        setAccountError("Password change is only available when signed in with a real account.");
+        return;
+      }
+      const nextUser = { ...user, name: trimmedName, fullName: trimmedName, email: trimmedEmail };
+      setUser(nextUser);
+      localStorage.setItem("finsafe_user", JSON.stringify(nextUser));
+      setAccountSuccess("Username and email updated locally (Demo Preview).");
+      return;
+    }
+
+    setAccountSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/account`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          fullName: trimmedName,
+          email: trimmedEmail,
+          currentPassword: wantsPasswordChange ? accountForm.currentPassword : null,
+          newPassword: wantsPasswordChange ? accountForm.newPassword : null,
+        }),
+      });
+
+      if (!res.ok) {
+        let errMsg = "Could not update account settings.";
+        try {
+          const errJson = await res.json();
+          if (errJson?.message) errMsg = errJson.message;
+        } catch {
+          // keep fallback error
+        }
+        throw new Error(errMsg);
+      }
+
+      const data = await res.json();
+      if (data.token) {
+        localStorage.setItem("finsafe_token", data.token);
+      }
+      const nextUser = {
+        ...user,
+        name: data.fullName || trimmedName,
+        fullName: data.fullName || trimmedName,
+        email: data.email || trimmedEmail,
+      };
+      setUser(nextUser);
+      localStorage.setItem("finsafe_user", JSON.stringify(nextUser));
+      setAccountForm((prev) => ({
+        ...prev,
+        fullName: nextUser.name || "",
+        email: nextUser.email || "",
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      }));
+      setAccountSuccess(
+        wantsPasswordChange
+          ? "Username, email, and password updated successfully!"
+          : "Account details updated successfully!"
+      );
+    } catch (err: any) {
+      const rawMsg = err?.message || "";
+      if (rawMsg === "Failed to fetch" || rawMsg.includes("NetworkError")) {
+        setAccountError("Backend is waking up. Please try again in a moment.");
+      } else {
+        setAccountError(rawMsg || "Failed to update account settings.");
+      }
+    } finally {
+      setAccountSaving(false);
+    }
+  }
+
   // UPDATE PROFILE MODAL & SUPABASE SYNC
 
   async function openProfileModal() {
@@ -1356,7 +1511,7 @@ export default function Dashboard() {
                   setSidebarOpen(false);
                   if (item.name === "Settings") {
                     e.preventDefault();
-                    openProfileModal();
+                    openSettingsModal("account");
                   } else if (item.name === "Help & Support") {
                     e.preventDefault();
                     setHelpModalOpen(true);
@@ -1512,6 +1667,18 @@ export default function Dashboard() {
                   >
                     <Plus size={15} />
                     Log Expense
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      openSettingsModal("account");
+                    }}
+                  >
+                    <Settings size={15} />
+                    Settings
                   </button>
                   <button
                     type="button"
@@ -2773,6 +2940,186 @@ export default function Dashboard() {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* SETTINGS MODAL (1. ACCOUNT, 2. APPEARANCE) */}
+
+      {settingsModalOpen && (
+        <div
+          className="goals-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-modal-title"
+          onClick={() => setSettingsModalOpen(false)}
+        >
+          <div className="goals-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="goals-modal-header">
+              <div className="goals-modal-title-group">
+                <Settings size={22} color="var(--forest)" />
+                <div>
+                  <h2 id="settings-modal-title">Settings</h2>
+                  <p>Manage your Account credentials and Appearance theme.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="goals-modal-close"
+                onClick={() => setSettingsModalOpen(false)}
+                aria-label="Close settings modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="settings-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === "account"}
+                className={`settings-tab ${settingsTab === "account" ? "active" : ""}`}
+                onClick={() => setSettingsTab("account")}
+              >
+                <User size={15} />
+                1. Account
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === "appearance"}
+                className={`settings-tab ${settingsTab === "appearance" ? "active" : ""}`}
+                onClick={() => setSettingsTab("appearance")}
+              >
+                {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+                2. Appearance
+              </button>
+            </div>
+
+            {settingsTab === "account" ? (
+              <form className="goals-add-form" style={{ borderTop: "none", paddingTop: 0 }} onSubmit={handleUpdateAccount}>
+                <div className="goals-add-grid">
+                  <label className="profile-field">
+                    <span>Username (Full Name)</span>
+                    <input
+                      type="text"
+                      value={accountForm.fullName}
+                      onChange={(e) => setAccountForm((p) => ({ ...p, fullName: e.target.value }))}
+                      placeholder="Enter username"
+                      required
+                    />
+                  </label>
+                  <label className="profile-field">
+                    <span>Email Address</span>
+                    <input
+                      type="email"
+                      value={accountForm.email}
+                      onChange={(e) => setAccountForm((p) => ({ ...p, email: e.target.value }))}
+                      placeholder="Enter email address"
+                      required
+                    />
+                  </label>
+                </div>
+
+                <div className="settings-password-section">
+                  <div className="settings-section-label">
+                    <Lock size={14} />
+                    <span>Change Password (leave blank to keep current password)</span>
+                  </div>
+                  <div className="goals-add-grid">
+                    <label className="profile-field">
+                      <span>Current Password</span>
+                      <input
+                        type="password"
+                        value={accountForm.currentPassword}
+                        onChange={(e) => setAccountForm((p) => ({ ...p, currentPassword: e.target.value }))}
+                        placeholder="Current password"
+                      />
+                    </label>
+                    <label className="profile-field">
+                      <span>New Password</span>
+                      <input
+                        type="password"
+                        value={accountForm.newPassword}
+                        onChange={(e) => setAccountForm((p) => ({ ...p, newPassword: e.target.value }))}
+                        placeholder="Min 6 characters"
+                      />
+                    </label>
+                    <label className="profile-field">
+                      <span>Confirm New Password</span>
+                      <input
+                        type="password"
+                        value={accountForm.confirmPassword}
+                        onChange={(e) => setAccountForm((p) => ({ ...p, confirmPassword: e.target.value }))}
+                        placeholder="Re-enter new password"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="profile-modal-actions">
+                  <button
+                    type="button"
+                    className="goals-modal-cancel"
+                    onClick={() => setSettingsModalOpen(false)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={accountSaving}
+                  >
+                    {accountSaving ? "Updating..." : "Save Account Changes"}
+                  </button>
+                </div>
+
+                {accountError && (
+                  <p className="analyzer-message analyzer-error" role="alert">
+                    {accountError}
+                  </p>
+                )}
+                {accountSuccess && (
+                  <p className="analyzer-message" role="status">
+                    {accountSuccess}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <div className="appearance-panel">
+                <p className="appearance-subtitle">
+                  Choose between Light and Dark mode for your FinSafe workspace.
+                </p>
+                <div className="appearance-options">
+                  <button
+                    type="button"
+                    className={`appearance-card ${theme === "light" ? "selected" : ""}`}
+                    onClick={() => handleChangeTheme("light")}
+                  >
+                    <div className="appearance-icon light-icon">
+                      <Sun size={22} />
+                    </div>
+                    <div>
+                      <strong>Light Mode</strong>
+                      <span>Bright mint &amp; ivory daytime theme</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={`appearance-card ${theme === "dark" ? "selected" : ""}`}
+                    onClick={() => handleChangeTheme("dark")}
+                  >
+                    <div className="appearance-icon dark-icon">
+                      <Moon size={22} />
+                    </div>
+                    <div>
+                      <strong>Dark Mode</strong>
+                      <span>Deep forest slate low-glare theme</span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
